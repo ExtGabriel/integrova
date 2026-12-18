@@ -4442,3 +4442,17 @@ body {
         font-size: 1rem;
     }
 }
+/* ========================================
+   ROLE VISIBILITY (early, no-flash UX only; backend enforces real security)
+   ======================================== */
+html[data-user-role="cliente"] .role-internal-only,
+html[data-user-role="cliente"] [data-role-allow]:not([data-role-allow*="cliente"]) {
+  display: none !important;
+}
+html:not([data-user-role="cliente"]) .role-client-only {
+  display: none !important;
+}
+/* While role unknown on protected pages, optional overlay class can hide content */
+body.role-pending .role-protected-content {
+  visibility: hidden !important;
+}

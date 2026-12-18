@@ -139,6 +139,66 @@ function parseNumber(value) {
 // ============================================
 
 // ============================================
+// ROLES CANÓNICOS (ÚNICA FUENTE DE VERDAD: `public.users.role`)
+// ============================================
+// La identidad y el rol NUNCA se toman del DOM, de `data-user-role`, de
+// localStorage/sessionStorage ni de cabeceras enviadas por el cliente.
+// Todas las peticiones pasan por `authenticateToken`, que valida el token
+// contra Supabase Auth y consulta el rol real en la base de datos.
+
+function normalizeRoleName(role) {
+    return String(role || '').trim().toLowerCase();
+}
+
+// Unifica alias históricos para que un mismo rol no tenga permisos distintos.
+function canonicalRoleName(role) {
+    const normalized = normalizeRoleName(role);
+    if (normalized === 'admin') return 'administrador';
+    if (normalized === 'auditor senior') return 'auditor_senior';
+    if (normalized === 'client') return 'cliente';
+    return normalized;
+}
+
+// Administración: gestión de usuarios y escrituras destructivas (DELETE).
+const ADMIN_ROLES = ['administrador', 'admin', 'programador'];
+
+// Acceso amplio de lectura: sin el filtro restrictivo de asignación de cliente.
+const BROAD_ACCESS_ROLES = [
+    'administrador', 'admin', 'programador',
+    'socio',
+    'auditor', 'auditor_senior'
+];
+
+// Roles que pueden crear/editar datos. No habilitan borrados destructivos.
+const EDITOR_ROLES = [...BROAD_ACCESS_ROLES];
+
+const CLIENT_ROLE_NAMES = ['cliente', 'client'];
+
+function isAdminRole(role) {
+    return ADMIN_ROLES.includes(canonicalRoleName(role));
+}
+function isEditorRole(role) {
+    return EDITOR_ROLES.includes(canonicalRoleName(role));
+}
+function isClientRole(role) {
+    return CLIENT_ROLE_NAMES.includes(canonicalRoleName(role));
+}
+function hasBroadDataAccess(role) {
+    return BROAD_ACCESS_ROLES.includes(canonicalRoleName(role));
+}
+// Solo el rol cliente recibe el filtro de asignación. Los roles amplios
+// (administrador, auditor, auditor_senior, socio) nunca lo reciben, aunque
+// un valor manipulado intentara asemejarse a un cliente.
+function needsClientFilter(role) {
+    return isClientRole(role) && !hasBroadDataAccess(role);
+}
+
+// Única fuente de identidad del usuario: la sesión verificada por el middleware.
+function getAuthenticatedUserId(req) {
+    return req?.user?.id ? String(req.user.id) : null;
+}
+
+// ============================================
 // MIDDLEWARE DE AUTENTICACIÓN JWT
 // ============================================
 
@@ -153,53 +213,85 @@ const PUBLIC_ENDPOINTS = [
 // Middleware principal de autenticación JWT
 async function authenticateToken(req, res, next) {
     // Permitir endpoints públicos - usar originalUrl para obtener la ruta completa
-    const requestPath = req.originalUrl || req.url;
-    if (PUBLIC_ENDPOINTS.some(endpoint => requestPath === endpoint || requestPath.startsWith(endpoint))) {
+    const requestPath = (req.originalUrl || req.url || '').split('?')[0];
+    if (PUBLIC_ENDPOINTS.some(endpoint => requestPath === endpoint || requestPath.startsWith(endpoint + '/'))) {
         return next();
     }
 
     const authHeader = req.headers.authorization;
     
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
-        return res.status(401).json({ 
-            success: false, 
+        return res.status(401).json({
+            success: false,
             error: 'Token de autenticación requerido',
             code: 'AUTH_REQUIRED'
         });
     }
 
-    const token = authHeader.substring(7);
+    const token = authHeader.substring(7).trim();
+    if (!token) {
+        return res.status(401).json({
+            success: false,
+            error: 'Token inválido o expirado',
+            code: 'INVALID_TOKEN'
+        });
+    }
     
     try {
         const { data: { user }, error } = await supabase.auth.getUser(token);
 
         if (error || !user) {
-            return res.status(401).json({ 
-                success: false, 
+            return res.status(401).json({
+                success: false,
                 error: 'Token inválido o expirado',
                 code: 'INVALID_TOKEN'
             });
         }
 
-        // Obtener rol del usuario desde la tabla users
+        // Rol REAL desde la base de datos en CADA petición (fail-closed).
         const { data: userProfile, error: profileError } = await supabase
             .from('users')
-            .select('id, role, full_name, email, username')
+            .select('id, role, full_name, email, username, is_active')
             .eq('id', user.id)
-            .single();
+            .maybeSingle();
 
         if (profileError) {
-            console.warn('⚠️ No se pudo obtener perfil de usuario:', profileError.message);
+            console.error('❌ No se pudo verificar el rol del usuario:', profileError.message);
+            return res.status(403).json({
+                success: false,
+                error: 'No se pudo verificar el rol del usuario',
+                code: 'ROLE_LOOKUP_FAILED'
+            });
+        }
+        if (!userProfile) {
+            return res.status(403).json({
+                success: false,
+                error: 'El usuario no tiene un perfil autorizado',
+                code: 'NO_USER_PROFILE'
+            });
+        }
+        if (userProfile.is_active === false) {
+            return res.status(403).json({
+                success: false,
+                error: 'El usuario está inactivo',
+                code: 'USER_INACTIVE'
+            });
         }
 
-        // Normalizar el rol
-        const rawRole = (userProfile?.role || '').trim().toLowerCase();
+        const role = canonicalRoleName(userProfile.role);
+        if (!role) {
+            return res.status(403).json({
+                success: false,
+                error: 'El usuario no tiene un rol asignado',
+                code: 'NO_USER_ROLE'
+            });
+        }
         
         req.user = {
             id: user.id,
-            email: user.email,
-            role: rawRole || 'usuario',
-            profile: userProfile || null
+            email: user.email || userProfile.email || null,
+            role,
+            profile: userProfile
         };
         
         next();
@@ -217,15 +309,66 @@ async function authenticateToken(req, res, next) {
 // MIDDLEWARES DE AUTORIZACIÓN POR ROL
 // ============================================
 
-// Roles que pueden crear/editar datos
-const EDITOR_ROLES = ['admin', 'administrador', 'socio', 'auditor', 'auditor senior', 'auditor_senior', 'programador'];
-
-// Roles de administrador
-const ADMIN_ROLES = ['admin', 'administrador', 'programador'];
-
 // Solo administradores (gestión de usuarios)
+
+// Roles internos (visibilidad completa, sin filtro "solo asignado" de cliente)
+const INTERNAL_ROLES = ['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor senior', 'auditor_senior'];
+const AUDIT_ACCESS_ROLES = ['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor senior', 'auditor_senior'];
+
+function requireRoles(allowedRoles, errorCode = 'FORBIDDEN', errorMessage = 'Acceso denegado.') {
+    const allowed = new Set((allowedRoles || []).map(r => normalizeRoleName(r)));
+    return function (req, res, next) {
+        const role = normalizeRoleName(req?.user?.role || '');
+        if (!req.user) {
+            return res.status(401).json({ success: false, error: 'Autenticación requerida', code: 'AUTH_REQUIRED' });
+        }
+        if (!allowed.has(role)) {
+            if (isClientRole(role)) {
+                return res.status(403).json({ success: false, error: 'Acceso restringido: su permiso de cliente no permite esta acción.', code: errorCode });
+            }
+            return res.status(403).json({ success: false, error: errorMessage, code: errorCode });
+        }
+        next();
+    };
+}
+
+function requireInternalRole(req, res, next) {
+    return requireRoles(INTERNAL_ROLES, 'INTERNAL_ROLE_REQUIRED', 'Acceso denegado. Se requiere un rol interno autorizado.')(req, res, next);
+}
+
+function requireAuditAccess(req, res, next) {
+    const role = normalizeRoleName(req?.user?.role || '');
+    if (!req.user) {
+        return res.status(401).json({ success: false, error: 'Autenticación requerida', code: 'AUTH_REQUIRED' });
+    }
+    if (isClientRole(role)) {
+        return res.status(403).json({ success: false, error: 'Acceso restringido: su permiso está restringido y no puede ingresar a procedimientos de auditoría.', code: 'CLIENT_AUDIT_FORBIDDEN' });
+    }
+    if (!AUDIT_ACCESS_ROLES.includes(role)) {
+        return res.status(403).json({ success: false, error: 'Acceso denegado. Se requiere rol interno de auditoría.', code: 'AUDIT_ROLE_REQUIRED' });
+    }
+    next();
+}
+
+async function canClientAccessRecord(record, userId) {
+    if (!userId || !record) return false;
+    if (record.commitment_id && await canClientAccessCommitment(userId, record.commitment_id)) return true;
+    if (record.commitment && await canClientAccessCommitment(userId, record.commitment)) return true;
+    const entityRef = record.entity_id || record.entityId || record.entity || null;
+    if (entityRef && await canClientAccessEntity(userId, entityRef)) return true;
+    if (isRecordAssignedToClient(record, userId)) return true;
+    return false;
+}
+
+function requireNonClientForCommitmentMutation(req, res, next) {
+    if (isClientRole(req?.user?.role)) {
+        return res.status(403).json({ success: false, error: 'Acceso restringido: el rol cliente no puede crear, editar ni eliminar compromisos.', code: 'CLIENT_COMMITMENT_FORBIDDEN' });
+    }
+    next();
+}
+
 function requireAdmin(req, res, next) {
-    if (!req.user || !ADMIN_ROLES.includes(req.user.role)) {
+    if (!req.user || !isAdminRole(req.user.role)) {
         return res.status(403).json({ 
             success: false, 
             error: 'Acceso denegado. Se requiere rol de administrador.',
@@ -235,13 +378,26 @@ function requireAdmin(req, res, next) {
     next();
 }
 
-// Roles que pueden crear/editar (socio, admin, auditor, auditor senior)
+// Crear/editar datos (administrador, socio, auditor, auditor senior).
+// NO autoriza escrituras destructivas: para eso está `requireDestructive`.
 function requireEditor(req, res, next) {
-    if (!req.user || !EDITOR_ROLES.includes(req.user.role)) {
+    if (!req.user || !isEditorRole(req.user.role)) {
         return res.status(403).json({ 
             success: false, 
             error: 'Acceso denegado. Se requiere rol de socio, administrador o auditor.',
             code: 'EDITOR_REQUIRED'
+        });
+    }
+    next();
+}
+
+// Escrituras destructivas (DELETE): solo administradores.
+function requireDestructive(req, res, next) {
+    if (!req.user || !isAdminRole(req.user.role)) {
+        return res.status(403).json({
+            success: false,
+            error: 'Acceso denegado. Solo administradores pueden realizar escrituras destructivas.',
+            code: 'DESTRUCTIVE_REQUIRED'
         });
     }
     next();
@@ -261,8 +417,8 @@ function requireAuth(req, res, next) {
 
 // Middleware legacy para compatibilidad (deprecado)
 function isSocioOrAdmin(req, res, next) {
-    const userRole = req.user?.role || req.headers['user-role'];
-    if (!userRole || !EDITOR_ROLES.includes(userRole.toLowerCase())) {
+    const userRole = req.user?.role;
+    if (!userRole || !isEditorRole(userRole)) {
         return res.status(403).json({
             success: false,
             error: 'No tiene permisos para esta acción. Se requiere rol de socio o administrador.'
@@ -511,6 +667,105 @@ app.set('trust proxy', 1);
 app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
 app.use(express.json({ limit: '50mb' })); // Aumentar límite para archivos
+// ============================================
+// DEFENSA EN PROFUNDIDAD: PROTECCIÓN DE PÁGINAS HTML SENSIBLES
+// ============================================
+// Barrera real: validación de sesión/rol en backend para APIs y datos + protectPage() en cliente.
+// Este middleware añade control temprano para navegación directa a HTML sensible cuando hay token.
+const SENSITIVE_PAGE_RULES = [
+    { pattern: /(^|\/)pages\/usuarios\.html$/i, roles: ['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'] },
+    { pattern: /(^|\/)pages\/usuarios-activos\.html$/i, roles: ['admin', 'administrador', 'programador'] },
+    { pattern: /(^|\/)pages\/grupos\.html$/i, roles: ['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'] },
+    { pattern: /(^|\/)pages\/registros\.html$/i, roles: ['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'] }, // cliente: sin acceso a registros globales; usa dashboard adaptado
+    { pattern: /(^|\/)pages\/soporte_ia\.html$/i, roles: ['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'] },
+    { pattern: /(^|\/)pages\/perfil\.html$/i, roles: ['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior', 'cliente'] },
+    { pattern: /(^|\/)pages\/crear-compromiso\.html$/i, roles: ['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'] },
+    { pattern: /(^|\/)pages\/formularios\.html$/i, roles: ['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'] },
+    { pattern: /(^|\/)audit\/.*\.html$/i, roles: ['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'] },
+    { pattern: /(^|\/)pages\/consultas\.html$/i, roles: ['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'] },
+    { pattern: /(^|\/)pages\/consultas_workspace\.html$/i, roles: ['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'] },
+    { pattern: /(^|\/)pages\/plantillas\.html$/i, roles: ['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'] },
+];
+
+function extractTokenFromRequest(req) {
+    const authHeader = req.headers.authorization || '';
+    if (authHeader.startsWith('Bearer ')) return authHeader.substring(7);
+    const q = req.query?.access_token;
+    if (typeof q === 'string' && q) return q;
+    const cookie = req.headers.cookie || '';
+    const m = cookie.match(/(?:^|;\s*)(?:sb-access-token|access_token)=([^;]+)/i);
+    if (m) {
+        try { return decodeURIComponent(m[1]); } catch (_) { return m[1]; }
+    }
+    return null;
+}
+
+async function getAuthenticatedUserFromRequest(req) {
+    const token = extractTokenFromRequest(req);
+    if (!token) return { token: null, user: null, error: null };
+    try {
+        const { data: { user }, error } = await supabase.auth.getUser(token);
+        if (error || !user) return { token, user: null, error: error || new Error('Invalid token') };
+        const { data: userProfile, error: profileError } = await supabase
+            .from('users')
+            .select('id, role, full_name, email, username, is_active')
+            .eq('id', user.id)
+            .maybeSingle();
+        if (profileError) return { token, user: null, error: profileError };
+        if (!userProfile || userProfile.is_active === false) {
+            return { token, user: null, error: new Error('Perfil de usuario no autorizado') };
+        }
+        const role = canonicalRoleName(userProfile.role);
+        if (!role) return { token, user: null, error: new Error('Usuario sin rol asignado') };
+        return {
+            token,
+            user: {
+                id: user.id,
+                email: user.email || userProfile.email || null,
+                role,
+                profile: userProfile
+            },
+            error: null
+        };
+    } catch (err) {
+        return { token, user: null, error: err };
+    }
+}
+
+function isSensitivePageRequest(reqPath) {
+    const clean = (reqPath || '').split('?')[0];
+    return SENSITIVE_PAGE_RULES.find(rule => rule.pattern.test(clean)) || null;
+}
+
+app.use(async (req, res, next) => {
+    try {
+        if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+        const rule = isSensitivePageRequest(req.path || req.originalUrl || '');
+        if (!rule) return next();
+
+        const { token, user, error } = await getAuthenticatedUserFromRequest(req);
+        // Sin token (navegación browser normal) no podemos validar aquí: pasa y la barrera real es protectPage() + APIs.
+        if (!token) return next();
+        if (error || !user) {
+            return res.status(401).type('html').send('<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Acceso restringido</title><style>body{font-family:system-ui,Segoe UI,Arial;margin:0;min-height:100vh;display:grid;place-items:center;background:#f6f7fb;color:#1f2937}.card{background:#fff;padding:28px 24px;border-radius:14px;max-width:560px;box-shadow:0 10px 30px rgba(0,0,0,.08);border:1px solid #e5e7eb}h1{margin:0 0 10px;font-size:1.3rem}p{margin:0 0 14px;line-height:1.5}a{color:#2563eb;text-decoration:none;font-weight:600}</style></head><body><div class="card"><h1>Sesión requerida</h1><p>No se pudo validar tu sesión. Inicia sesión para continuar.</p><a href="/pages/login.html">Ir a inicio de sesión</a></div></body></html>');
+        }
+
+        const role = normalizeRoleName(user.role);
+        if (!rule.roles.map(normalizeRoleName).includes(role)) {
+            if (isClientRole(role)) {
+                return res.status(403).type('html').send('<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Acceso restringido</title><style>body{font-family:system-ui,Segoe UI,Arial;margin:0;min-height:100vh;display:grid;place-items:center;background:#f6f7fb;color:#1f2937}.card{background:#fff;padding:28px 24px;border-radius:14px;max-width:620px;box-shadow:0 10px 30px rgba(0,0,0,.08);border:1px solid #e5e7eb}h1{margin:0 0 10px;font-size:1.3rem;color:#b91c1c}p{margin:0 0 14px;line-height:1.5}.badge{display:inline-block;background:#fee2e2;color:#991b1b;padding:4px 10px;border-radius:999px;font-size:.8rem;font-weight:700;margin-bottom:10px}a{color:#2563eb;text-decoration:none;font-weight:600}</style></head><body><div class="card"><span class="badge">Permiso restringido</span><h1>No puedes ingresar a esta sección</h1><p>Tu perfil de <strong>cliente</strong> no tiene permiso para acceder a Procedimientos de Auditoría ni a otras áreas administrativas.</p><p>Si necesitas acceso, solicita autorización al administrador.</p><a href="/pages/dashboard.html">Volver al panel</a></div></body></html>');
+            }
+            return res.status(403).type('html').send('<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Acceso denegado</title><style>body{font-family:system-ui,Segoe UI,Arial;margin:0;min-height:100vh;display:grid;place-items:center;background:#f6f7fb;color:#1f2937}.card{background:#fff;padding:28px 24px;border-radius:14px;max-width:560px;box-shadow:0 10px 30px rgba(0,0,0,.08);border:1px solid #e5e7eb}h1{margin:0 0 10px;font-size:1.3rem}p{margin:0 0 14px;line-height:1.5}a{color:#2563eb;text-decoration:none;font-weight:600}</style></head><body><div class="card"><h1>Acceso denegado</h1><p>No tienes permisos para acceder a esta sección.</p><a href="/pages/dashboard.html">Volver al panel</a></div></body></html>');
+        }
+
+        req.user = req.user || user;
+        return next();
+    } catch (err) {
+        console.error('Error en middleware de protección HTML:', err);
+        return next();
+    }
+});
+
 app.use(express.static(path.join(__dirname, 'CFE INSIGHT/App'))); // Servir archivos estáticos
 
 // ============================================
@@ -677,7 +932,7 @@ app.get('/api/test-supabase', requireAdmin, async (req, res) => {
 // Los endpoints de creación/eliminación requieren rol de administrador
 
 // Get all users (requiere autenticación, cualquier usuario puede ver la lista)
-app.get('/api/users', async (req, res) => {
+app.get('/api/users', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'USERS_ACCESS_DENIED', 'Acceso denegado a usuarios.'), async (req, res) => {
     try {
         // Usar service role para obtener todos los usuarios sin restricciones RLS
         const { data, error } = await supabase
@@ -705,7 +960,7 @@ app.get('/api/users', async (req, res) => {
 });
 
 // Get user by username
-app.get('/api/users/:username', async (req, res) => {
+app.get('/api/users/:username', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'USERS_ACCESS_DENIED', 'Acceso denegado a usuarios.'), async (req, res) => {
     const username = req.params.username;
     try {
         const { data, error } = await supabase
@@ -836,7 +1091,7 @@ app.get('/api/users/:userId/password', requireAdmin, async (req, res) => {
         }
 
         // Solo administradores pueden solicitar información de contraseñas
-        if (!ADMIN_ROLES.includes((userProfile.role || '').trim().toLowerCase())) {
+        if (!isAdminRole(userProfile.role)) {
             return res.status(403).json({ success: false, error: 'Solo administradores pueden acceder a esta información' });
         }
 
@@ -947,13 +1202,19 @@ app.post('/api/users/:userId/reset-password', requireAdmin, async (req, res) => 
 // Get all entities
 app.get('/api/entities', async (req, res) => {
     try {
+        const requester = getRequester(req);
         const { data, error } = await supabase
             .from('entities')
             .select('*')
             .order('created_at', { ascending: false });
 
         if (error) throw error;
-        res.json({ success: true, data });
+        let entities = Array.isArray(data) ? data : [];
+        // Rol cliente: solo entidades asignadas (directo por entidad o por compromisos asignados)
+        if (needsClientFilter(requester.role)) {
+            entities = await filterEntitiesForClient(entities, requester.id);
+        }
+        res.json({ success: true, data: entities });
     } catch (error) {
         console.error('Error fetching entities:', error);
         res.status(500).json({ success: false, error: 'Failed to fetch entities' });
@@ -964,6 +1225,7 @@ app.get('/api/entities', async (req, res) => {
 app.get('/api/entities/:id', async (req, res) => {
     const id = req.params.id;
     try {
+        const requester = getRequester(req);
         const { data, error } = await supabase
             .from('entities')
             .select('*')
@@ -973,10 +1235,15 @@ app.get('/api/entities/:id', async (req, res) => {
         if (error && error.code !== 'PGRST116') throw error;
 
         if (!data) {
-            res.status(404).json({ success: false, error: 'Entity not found' });
-        } else {
-            res.json({ success: true, data });
+            return res.status(404).json({ success: false, error: 'Entity not found' });
         }
+        if (needsClientFilter(requester.role)) {
+            const allowed = await filterEntitiesForClient([data], requester.id);
+            if (!allowed.length) {
+                return res.status(403).json({ success: false, error: 'Acceso denegado: entidad no asignada al cliente' });
+            }
+        }
+        res.json({ success: true, data });
     } catch (error) {
         console.error('Error fetching entity:', error);
         res.status(500).json({ success: false, error: 'Failed to fetch entity' });
@@ -1061,9 +1328,166 @@ async function resolveEntityClients(entityRef) {
     }));
 }
 
+
+// ============================================
+// VISIBILIDAD POR ROL (CLIENTE) - CENTRALIZADO BACKEND
+// - cliente: solo ve entidades/compromisos asignados
+// - administrador/auditor/auditor_senior/socio: acceso amplio, sin filtro
+// - Asignación directa por compromiso: commitments.clients / assigned_client_ids (y variantes)
+// Las funciones de rol viven en la sección "ROLES CANÓNICOS" al inicio del archivo.
+// ============================================
+function parseIdCollection(value) {
+    if (value == null) return [];
+    let raw = value;
+    if (typeof raw === 'string') {
+        const trimmed = raw.trim();
+        if (!trimmed) return [];
+        try { raw = JSON.parse(trimmed); }
+        catch (_) { raw = trimmed.split(',').map(s => s.trim()).filter(Boolean); }
+    }
+    if (!Array.isArray(raw)) raw = [raw];
+    return raw.map(item => {
+        if (item == null) return null;
+        if (typeof item === 'string' || typeof item === 'number') return String(item);
+        if (typeof item === 'object') return String(item.id || item.user_id || item.client_id || item.value || '');
+        return null;
+    }).map(v => (v == null ? '' : String(v).trim())).filter(Boolean);
+}
+function extractAssignedClientIds(record) {
+    if (!record || typeof record !== 'object') return [];
+    const candidates = [
+        record.clients,
+        record.assigned_client_ids,
+        record.assigned_clients,
+        record.client_ids,
+        record.clientes,
+        record.assignedClientIds,
+        record.assignedClients
+    ];
+    const ids = new Set();
+    candidates.forEach(c => parseIdCollection(c).forEach(id => ids.add(String(id))));
+    ['client_id', 'cliente_id', 'assigned_client_id'].forEach(k => {
+        const v = record[k];
+        if (v != null && String(v).trim()) ids.add(String(v).trim());
+    });
+    return [...ids];
+}
+function isRecordAssignedToClient(record, userId) {
+    if (!userId) return false;
+    return extractAssignedClientIds(record).includes(String(userId));
+}
+function getRequester(req) {
+    // Identidad verificada por authenticateToken: nunca cabeceras del cliente.
+    const profile = req?.user?.profile || {};
+    const role = canonicalRoleName(req?.user?.role || profile.role || '');
+    const id = getAuthenticatedUserId(req);
+    return {
+        id,
+        role,
+        username: profile.username || req?.user?.username || null,
+        name: profile.full_name || profile.name || req?.user?.name || null,
+        email: req?.user?.email || profile.email || null
+    };
+}
+async function fetchClientAssignedEntityIds(userId) {
+    const ids = new Set();
+    if (!userId) return ids;
+    try {
+        const { data, error } = await supabase
+            .from('entity_users')
+            .select('entity_id')
+            .eq('user_id', userId)
+            .eq('role', 'cliente');
+        if (!error && Array.isArray(data)) {
+            data.forEach(r => { if (r && r.entity_id != null) ids.add(String(r.entity_id)); });
+        }
+    } catch (_) { /* noop */ }
+    return ids;
+}
+async function fetchAllCommitmentsForVisibility() {
+    try {
+        const { data, error } = await supabase.from('commitments').select('*');
+        if (error || !Array.isArray(data)) return [];
+        return data;
+    } catch (_) {
+        return [];
+    }
+}
+function filterCommitmentsForClient(commitments, userId) {
+    const list = Array.isArray(commitments) ? commitments : [];
+    if (!userId) return [];
+    return list.filter(c => isRecordAssignedToClient(c, userId));
+}
+function collectCommitmentEntityRefs(commitments) {
+    const refs = new Set();
+    (commitments || []).forEach(c => {
+        if (!c) return;
+        [c.entity_id, c.entity, c.entityId, c.entity_uuid, c.entity_ref].forEach(v => {
+            if (v != null && String(v).trim()) refs.add(String(v).trim());
+        });
+    });
+    return refs;
+}
+function entityMatchesRefs(entity, refs) {
+    if (!entity || !refs || refs.size === 0) return false;
+    return [entity?.id, entity?.entity_id, entity?.uuid, entity?.code].some(v => v != null && refs.has(String(v).trim()));
+}
+async function filterEntitiesForClient(entities, userId) {
+    const list = Array.isArray(entities) ? entities : [];
+    if (!userId) return [];
+    const [assignedEntityIds, allCommitments] = await Promise.all([
+        fetchClientAssignedEntityIds(userId),
+        fetchAllCommitmentsForVisibility()
+    ]);
+    const assignedCommitments = filterCommitmentsForClient(allCommitments, userId);
+    const commitmentEntityRefs = collectCommitmentEntityRefs(assignedCommitments);
+    return list.filter(entity => {
+        const entityId = entity?.id != null ? String(entity.id) : null;
+        const entityCode = entity?.entity_id != null ? String(entity.entity_id) : null;
+        if (entityId && assignedEntityIds.has(entityId)) return true;
+        if (entityCode && assignedEntityIds.has(entityCode)) return true;
+        if (isRecordAssignedToClient(entity, userId)) return true; // fallback por entidad
+        if (entityMatchesRefs(entity, commitmentEntityRefs)) return true; // por compromiso asignado directamente
+        return false;
+    });
+}
+async function canClientAccessEntity(userId, entityId) {
+    if (!userId || !entityId) return false;
+    // Try fetch entity record to evaluate by refs/id
+    let entity = null;
+    try {
+        const { data } = await supabase.from('entities').select('*').eq('id', entityId).maybeSingle();
+        entity = data || null;
+        if (!entity) {
+            const { data: byCode } = await supabase.from('entities').select('*').eq('entity_id', entityId).maybeSingle();
+            entity = byCode || null;
+        }
+    } catch (_) { /* noop */ }
+    const entities = entity ? [entity] : [{ id: entityId, entity_id: entityId }];
+    const allowed = await filterEntitiesForClient(entities, userId);
+    return allowed.length > 0;
+}
+async function canClientAccessCommitment(userId, commitmentId) {
+    if (!userId || !commitmentId) return false;
+    try {
+        const { data, error } = await supabase.from('commitments').select('*').eq('id', commitmentId).maybeSingle();
+        if (error || !data) return false;
+        return isRecordAssignedToClient(data, userId);
+    } catch (_) {
+        return false;
+    }
+}
+
 // Get clients assigned to an entity
 app.get('/api/entities/:id/clients', async (req, res) => {
     try {
+        const requester = getRequester(req);
+        if (needsClientFilter(requester.role)) {
+            const allowed = await canClientAccessEntity(requester.id, req.params.id);
+            if (!allowed) {
+                return res.status(403).json({ success: false, error: 'Acceso denegado: entidad no asignada al cliente' });
+            }
+        }
         const clients = await resolveEntityClients(req.params.id);
         res.json({ success: true, data: clients });
     } catch (error) {
@@ -1297,11 +1721,11 @@ app.put('/api/entities/:id', requireEditor, async (req, res) => {
     }
 });
 
-// Delete an entity (REQUIERE ROL DE EDITOR)
+// Delete an entity (ESCRITURA DESTRUCTIVA: SOLO ADMINISTRADORES)
 // Elimina en cascada todos los datos relacionados (compromisos, datasets,
 // subcarpetas, consultas, observaciones, etc.) antes de borrar la entidad,
 // para no violar las llaves foráneas (p.ej. subcarpetas_entity_id_fkey).
-app.delete('/api/entities/:id', requireEditor, async (req, res) => {
+app.delete('/api/entities/:id', requireDestructive, async (req, res) => {
     const id = req.params.id;
     try {
         // Resolver la entidad por id (uuid) o por entity_id (texto tipo ENT_...)
@@ -1488,6 +1912,7 @@ app.delete('/api/entities/:id', requireEditor, async (req, res) => {
 // Get all commitments
 app.get('/api/commitments', async (req, res) => {
     try {
+        const requester = getRequester(req);
         const { data, error } = await supabase
             .from('commitments')
             .select(`
@@ -1501,7 +1926,12 @@ app.get('/api/commitments', async (req, res) => {
             .order('created_at', { ascending: false });
 
         if (error) throw error;
-        res.json({ success: true, data });
+        let commitments = Array.isArray(data) ? data : [];
+        // Regla principal: asignación directa por compromiso (clients / assigned_client_ids)
+        if (needsClientFilter(requester.role)) {
+            commitments = filterCommitmentsForClient(commitments, requester.id);
+        }
+        res.json({ success: true, data: commitments });
     } catch (error) {
         console.error('Error fetching commitments:', error);
         res.status(500).json({ success: false, error: 'Failed to fetch commitments' });
@@ -1512,6 +1942,7 @@ app.get('/api/commitments', async (req, res) => {
 app.get('/api/commitments/:id', async (req, res) => {
     const id = req.params.id;
     try {
+        const requester = getRequester(req);
         const { data, error } = await supabase
             .from('commitments')
             .select(`
@@ -1528,10 +1959,12 @@ app.get('/api/commitments/:id', async (req, res) => {
         if (error && error.code !== 'PGRST116') throw error;
 
         if (!data) {
-            res.status(404).json({ success: false, error: 'Commitment not found' });
-        } else {
-            res.json({ success: true, data });
+            return res.status(404).json({ success: false, error: 'Commitment not found' });
         }
+        if (needsClientFilter(requester.role) && !isRecordAssignedToClient(data, requester.id)) {
+            return res.status(403).json({ success: false, error: 'Acceso denegado: compromiso no asignado al cliente' });
+        }
+        res.json({ success: true, data });
     } catch (error) {
         console.error('Error fetching commitment:', error);
         res.status(500).json({ success: false, error: 'Failed to fetch commitment' });
@@ -1542,6 +1975,13 @@ app.get('/api/commitments/:id', async (req, res) => {
 app.get('/api/commitments/entity/:entityId', async (req, res) => {
     const entityId = req.params.entityId;
     try {
+        const requester = getRequester(req);
+        if (needsClientFilter(requester.role)) {
+            const allowedEntity = await canClientAccessEntity(requester.id, entityId);
+            if (!allowedEntity) {
+                return res.status(403).json({ success: false, error: 'Acceso denegado: entidad no asignada al cliente' });
+            }
+        }
         const { data, error } = await supabase
             .from('commitments')
             .select('*')
@@ -1549,7 +1989,12 @@ app.get('/api/commitments/entity/:entityId', async (req, res) => {
             .order('created_at', { ascending: false });
 
         if (error) throw error;
-        res.json({ success: true, data });
+        let commitments = Array.isArray(data) ? data : [];
+        if (needsClientFilter(requester.role)) {
+            // Regla principal: asignación directa por compromiso
+            commitments = filterCommitmentsForClient(commitments, requester.id);
+        }
+        res.json({ success: true, data: commitments });
     } catch (error) {
         console.error('Error fetching commitments by entity:', error);
         res.status(500).json({ success: false, error: 'Failed to fetch commitments' });
@@ -1560,10 +2005,18 @@ app.get('/api/commitments/entity/:entityId', async (req, res) => {
 app.get('/api/entities/:entityId/dataset-years', async (req, res) => {
     try {
         const entityId = req.params.entityId;
-        const userId = req.user?.id || req.headers['user-id'];
+        const requester = getRequester(req);
+        const userId = requester.id;
 
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
+        }
+        // dataset-years access guard for client
+        if (needsClientFilter(requester.role)) {
+            const allowedEntity = await canClientAccessEntity(requester.id, entityId);
+            if (!allowedEntity) {
+                return res.status(403).json({ success: false, error: 'Acceso denegado: entidad no asignada al cliente' });
+            }
         }
 
         const { data: datasets, error } = await supabase
@@ -1631,7 +2084,7 @@ app.get('/api/entities/:entityId/dataset-years', async (req, res) => {
 });
 
 // Create a new commitment (REQUIERE ROL DE EDITOR)
-app.post('/api/commitments', requireEditor, async (req, res) => {
+app.post('/api/commitments', requireEditor, requireNonClientForCommitmentMutation, async (req, res) => {
     const {
         name,
         description,
@@ -1676,6 +2129,22 @@ app.post('/api/commitments', requireEditor, async (req, res) => {
     
     try {
         const normalizedEntityId = entity_id ?? null;
+
+        // Asignación de clientes (fuente de verdad para visibilidad por compromiso)
+        const rawClientIds = (req.body && (req.body.clients ?? req.body.assigned_client_ids ?? req.body.assignedClients ?? req.body.client_ids ?? req.body.clientes)) ?? null;
+        let assignedClientIds = parseIdCollection(rawClientIds);
+        const singleClientId = req.body?.client_id || req.body?.cliente_id || null;
+        if (singleClientId && !assignedClientIds.includes(String(singleClientId))) assignedClientIds.push(String(singleClientId));
+        if (assignedClientIds.length > 0) {
+            const { data: validUsers, error: validUsersErr } = await supabase.from('users').select('id, role').in('id', assignedClientIds);
+            if (validUsersErr) throw validUsersErr;
+            const validIds = new Set((validUsers || []).map(u => String(u.id)));
+            const invalid = assignedClientIds.filter(id => !validIds.has(String(id)));
+            if (invalid.length) {
+                return res.status(400).json({ success: false, error: 'IDs de cliente inválidos en asignación de compromiso', invalidClientIds: invalid });
+            }
+        }
+
         const insertData = {
             name,
             description,
@@ -1712,10 +2181,21 @@ app.post('/api/commitments', requireEditor, async (req, res) => {
             console.warn('⚠️ No se recibió user_id');
         }
         
-        const { data, error } = await supabase
+        // Persistir asignación directa si columnas existen (migración agrega clients/assigned_client_ids)
+        insertData.clients = Array.isArray(assignedClientIds) ? assignedClientIds : [];
+        insertData.assigned_client_ids = Array.isArray(assignedClientIds) ? assignedClientIds : [];
+
+        let { data, error } = await supabase
             .from('commitments')
             .insert([insertData])
             .select();
+        // Compatibilidad si la migración aún no se ejecutó: reintentar sin columnas nuevas
+        if (error && /clients|assigned_client_ids/i.test(error.message || '')) {
+            const fallback = { ...insertData };
+            delete fallback.clients;
+            delete fallback.assigned_client_ids;
+            ({ data, error } = await supabase.from('commitments').insert([fallback]).select());
+        }
 
         if (error) throw error;
         res.status(201).json({ success: true, data: data[0] });
@@ -1726,7 +2206,7 @@ app.post('/api/commitments', requireEditor, async (req, res) => {
 });
 
 // Update a commitment (REQUIERE ROL DE EDITOR)
-app.put('/api/commitments/:id', requireEditor, async (req, res) => {
+app.put('/api/commitments/:id', requireEditor, requireNonClientForCommitmentMutation, async (req, res) => {
     const id = req.params.id;
     const {
         name,
@@ -1770,6 +2250,33 @@ app.put('/api/commitments/:id', requireEditor, async (req, res) => {
     });
     
     try {
+        // Asignación de clientes (visibilidad por compromiso)
+        const hasClientAssignmentField = req.body && (
+            Object.prototype.hasOwnProperty.call(req.body, 'clients') ||
+            Object.prototype.hasOwnProperty.call(req.body, 'assigned_client_ids') ||
+            Object.prototype.hasOwnProperty.call(req.body, 'assignedClients') ||
+            Object.prototype.hasOwnProperty.call(req.body, 'client_ids') ||
+            Object.prototype.hasOwnProperty.call(req.body, 'clientes') ||
+            Object.prototype.hasOwnProperty.call(req.body, 'client_id') ||
+            Object.prototype.hasOwnProperty.call(req.body, 'cliente_id')
+        );
+        let assignedClientIds = null;
+        if (hasClientAssignmentField) {
+            const rawClientIds = (req.body && (req.body.clients ?? req.body.assigned_client_ids ?? req.body.assignedClients ?? req.body.client_ids ?? req.body.clientes)) ?? [];
+            assignedClientIds = parseIdCollection(rawClientIds);
+            const singleClientId = req.body?.client_id || req.body?.cliente_id || null;
+            if (singleClientId && !assignedClientIds.includes(String(singleClientId))) assignedClientIds.push(String(singleClientId));
+            if (assignedClientIds.length > 0) {
+                const { data: validUsers, error: validUsersErr } = await supabase.from('users').select('id, role').in('id', assignedClientIds);
+                if (validUsersErr) throw validUsersErr;
+                const validIds = new Set((validUsers || []).map(u => String(u.id)));
+                const invalid = assignedClientIds.filter(id => !validIds.has(String(id)));
+                if (invalid.length) {
+                    return res.status(400).json({ success: false, error: 'IDs de cliente inválidos en asignación de compromiso', invalidClientIds: invalid });
+                }
+            }
+        }
+
         const normalizedEntityId = entity_id ?? null;
         const updateData = {
             name,
@@ -1808,16 +2315,26 @@ app.put('/api/commitments/:id', requireEditor, async (req, res) => {
         }
         if (team_id !== undefined) {
             updateData.team_id = team_id ?? null;
-            console.log('✅ Agregando team_id:', updateData.team_id);
+            console.log('Agregando team_id:', updateData.team_id);
         }
-        
-        console.log('📋 Datos finales a actualizar:', updateData);
-        
-        const { data, error } = await supabase
+        if (hasClientAssignmentField) {
+            updateData.clients = assignedClientIds || [];
+            updateData.assigned_client_ids = assignedClientIds || [];
+        }
+
+        console.log('Datos finales a actualizar:', updateData);
+
+        let { data, error } = await supabase
             .from('commitments')
             .update(updateData)
             .eq('id', id)
             .select();
+        if (error && hasClientAssignmentField && /clients|assigned_client_ids/i.test(error.message || '')) {
+            const fallback = { ...updateData };
+            delete fallback.clients;
+            delete fallback.assigned_client_ids;
+            ({ data, error } = await supabase.from('commitments').update(fallback).eq('id', id).select());
+        }
 
         if (error) throw error;
         res.json({ success: true, data: data[0] });
@@ -1827,12 +2344,12 @@ app.put('/api/commitments/:id', requireEditor, async (req, res) => {
     }
 });
 
-// Delete a commitment (REQUIERE ROL DE EDITOR)
-// Delete a commitment (REQUIERE ROL DE EDITOR)
+// Delete a commitment (ESCRITURA DESTRUCTIVA: SOLO ADMINISTRADORES)
+// Delete a commitment (ESCRITURA DESTRUCTIVA: SOLO ADMINISTRADORES)
 // Elimina en cascada todos los datos relacionados (datasets, subcarpetas,
 // consultas, observaciones, form_responses, etc.) antes de borrar el
 // compromiso, para no violar llaves foráneas (p.ej. conjuntos_datos_commitment_id_fkey).
-app.delete('/api/commitments/:id', requireEditor, async (req, res) => {
+app.delete('/api/commitments/:id', requireNonClientForCommitmentMutation, requireDestructive, async (req, res) => {
     const id = req.params.id;
     try {
         const warn = (label, error) =>
@@ -1933,7 +2450,7 @@ app.delete('/api/commitments/:id', requireEditor, async (req, res) => {
 // ============================================
 
 // Get all work groups
-app.get('/api/work-groups', async (req, res) => {
+app.get('/api/work-groups', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior','cliente'], 'GROUPS_ACCESS_DENIED', 'Acceso denegado a grupos.'), async (req, res) => {
     try {
         const { data, error } = await supabase
             .from('work_groups')
@@ -1949,7 +2466,7 @@ app.get('/api/work-groups', async (req, res) => {
 });
 
 // Get work group by ID
-app.get('/api/work-groups/:id', async (req, res) => {
+app.get('/api/work-groups/:id', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior','cliente'], 'GROUPS_ACCESS_DENIED', 'Acceso denegado a grupos.'), async (req, res) => {
     const id = req.params.id;
     try {
         const { data, error } = await supabase
@@ -1973,6 +2490,7 @@ app.get('/api/work-groups/:id', async (req, res) => {
 
 // Create a new work group (REQUIERE ROL DE EDITOR)
 app.post('/api/work-groups', requireEditor, async (req, res) => {
+    if (isClientRole(req?.user?.role)) return res.status(403).json({ success:false, error:'Acceso restringido: cliente no puede gestionar grupos.', code:'CLIENT_GROUP_FORBIDDEN' });
     const { name, description, members, commitments } = req.body;
     try {
         const { data, error } = await supabase
@@ -1990,6 +2508,7 @@ app.post('/api/work-groups', requireEditor, async (req, res) => {
 
 // Update a work group (REQUIERE ROL DE EDITOR)
 app.put('/api/work-groups/:id', requireEditor, async (req, res) => {
+    if (isClientRole(req?.user?.role)) return res.status(403).json({ success:false, error:'Acceso restringido: cliente no puede gestionar grupos.', code:'CLIENT_GROUP_FORBIDDEN' });
     const id = req.params.id;
     const { name, description, members, commitments } = req.body;
     try {
@@ -2007,8 +2526,8 @@ app.put('/api/work-groups/:id', requireEditor, async (req, res) => {
     }
 });
 
-// Delete a work group (REQUIERE ROL DE EDITOR)
-app.delete('/api/work-groups/:id', requireEditor, async (req, res) => {
+// Delete a work group (ESCRITURA DESTRUCTIVA: SOLO ADMINISTRADORES)
+app.delete('/api/work-groups/:id', requireDestructive, async (req, res) => {
     const id = req.params.id;
     try {
         const { data, error } = await supabase
@@ -2029,15 +2548,18 @@ app.delete('/api/work-groups/:id', requireEditor, async (req, res) => {
 // ============================================
 
 // Get all records with pagination
-app.get('/api/records', async (req, res) => {
+app.get('/api/records', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior','cliente'], 'RECORDS_ACCESS_DENIED', 'Acceso denegado a registros.'), async (req, res) => {
     try {
         const { limit = 100, offset = 0, username, action } = req.query;
+        const requester = getRequester(req);
+        const lim = Math.max(1, parseInt(limit, 10) || 100);
+        const off = Math.max(0, parseInt(offset, 10) || 0);
 
         let query = supabase
             .from('records')
             .select('*', { count: 'exact' })
             .order('timestamp', { ascending: false })
-            .range(offset, offset + limit - 1);
+            .range(off, off + lim - 1);
 
         if (username) {
             query = query.eq('username', username);
@@ -2047,9 +2569,23 @@ app.get('/api/records', async (req, res) => {
         }
 
         const { data, error, count } = await query;
-
         if (error) throw error;
-        res.json({ success: true, data: { data, count, limit, offset } });
+
+        let records = Array.isArray(data) ? data : [];
+        // Roles internos ven todo; cliente solo ve registros relacionados consigo/asignados.
+        if (isClientRole(requester.role)) {
+            const checks = await Promise.all(records.map(async (r) => {
+                const ownById = requester.id && String(r.user_id || r.userId || r.created_by || '') === String(requester.id);
+                const ownByUsername = requester.username && r.username && String(r.username).toLowerCase() === String(requester.username).toLowerCase();
+                const ownByEmail = requester.email && r.username && String(r.username).toLowerCase() === String(requester.email).toLowerCase();
+                const ownByName = requester.name && r.username && String(r.username).toLowerCase() === String(requester.name).toLowerCase();
+                const related = ownById || ownByUsername || ownByEmail || ownByName || await canClientAccessRecord(r, requester.id);
+                return related ? r : null;
+            }));
+            records = checks.filter(Boolean);
+        }
+        records.sort((x, y) => new Date(y.timestamp || y.created_at || 0) - new Date(x.timestamp || x.created_at || 0));
+        res.json({ success: true, data: { data: records, count: isClientRole(requester.role) ? records.length : count, limit: lim, offset: off } });
     } catch (error) {
         console.error('Error fetching records:', error);
         res.status(500).json({ success: false, error: 'Failed to fetch records' });
@@ -2057,9 +2593,10 @@ app.get('/api/records', async (req, res) => {
 });
 
 // Get record by ID
-app.get('/api/records/:id', async (req, res) => {
+app.get('/api/records/:id', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior','cliente'], 'RECORDS_ACCESS_DENIED', 'Acceso denegado a registros.'), async (req, res) => {
     const id = req.params.id;
     try {
+        const requester = getRequester(req);
         const { data, error } = await supabase
             .from('records')
             .select('*')
@@ -2071,6 +2608,14 @@ app.get('/api/records/:id', async (req, res) => {
         if (!data) {
             res.status(404).json({ success: false, error: 'Record not found' });
         } else {
+            if (isClientRole(requester.role)) {
+                const ownById = requester.id && String(data.user_id || data.userId || data.created_by || '') === String(requester.id);
+                const ownByUsername = requester.username && data.username && String(data.username).toLowerCase() === String(requester.username).toLowerCase();
+                const ownByEmail = requester.email && data.username && String(data.username).toLowerCase() === String(requester.email).toLowerCase();
+                const ownByName = requester.name && data.username && String(data.username).toLowerCase() === String(requester.name).toLowerCase();
+                const allowed = ownById || ownByUsername || ownByEmail || ownByName || await canClientAccessRecord(data, requester.id);
+                if (!allowed) return res.status(403).json({ success:false, error:'Acceso denegado: registro no relacionado con el cliente.', code:'CLIENT_RECORD_FORBIDDEN' });
+            }
             res.json({ success: true, data });
         }
     } catch (error) {
@@ -2080,7 +2625,7 @@ app.get('/api/records/:id', async (req, res) => {
 });
 
 // Create a new record (log)
-app.post('/api/records', async (req, res) => {
+app.post('/api/records', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior','cliente'], 'RECORDS_ACCESS_DENIED', 'Acceso denegado a registros.'), async (req, res) => {
     const { username, action, entity, commitment, details } = req.body;
     try {
         const { data, error } = await supabase
@@ -2097,7 +2642,7 @@ app.post('/api/records', async (req, res) => {
 });
 
 // Delete a record
-app.delete('/api/records/:id', async (req, res) => {
+app.delete('/api/records/:id', requireDestructive, async (req, res) => {
     const id = req.params.id;
     try {
         const { data, error } = await supabase
@@ -2114,7 +2659,7 @@ app.delete('/api/records/:id', async (req, res) => {
 });
 
 // Get records by date range
-app.get('/api/records/range/:startDate/:endDate', async (req, res) => {
+app.get('/api/records/range/:startDate/:endDate', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior','cliente'], 'RECORDS_ACCESS_DENIED', 'Acceso denegado a registros.'), async (req, res) => {
     const { startDate, endDate } = req.params;
     try {
         const { data, error } = await supabase
@@ -2137,7 +2682,7 @@ app.get('/api/records/range/:startDate/:endDate', async (req, res) => {
 // ============================================
 
 // Get audit form by type for current user
-app.get('/api/audit/forms/:formType', async (req, res) => {
+app.get('/api/audit/forms/:formType', requireAuditAccess, async (req, res) => {
     const { formType } = req.params;
     // TODO: Get user_id from authenticated session
     const user_id = req.user.id; // identidad verificada por authenticateToken
@@ -2180,7 +2725,7 @@ app.post('/api/auth/login', (_req, res) => {
 // AUDIT LOGS SERVICE ENDPOINTS
 // ============================================
 
-app.get('/api/audit/logs', async (req, res) => {
+app.get('/api/audit/logs', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'AUDIT_LOGS_DENIED', 'Acceso denegado a logs de auditoría.'), async (req, res) => {
     try {
         const sinceParam = sanitizeString(req.query.since);
         const limitParam = parseIntWithDefault(req.query.limit, 200);
@@ -2240,7 +2785,7 @@ app.get('/api/audit/logs', async (req, res) => {
 // ============================================
 
 // Get reviews for a form
-app.get('/api/audit/reviews/:formId', async (req, res) => {
+app.get('/api/audit/reviews/:formId', requireAuditAccess, async (req, res) => {
     const { formId } = req.params;
 
     try {
@@ -2259,7 +2804,7 @@ app.get('/api/audit/reviews/:formId', async (req, res) => {
 });
 
 // Update review status (admin only)
-app.post('/api/audit/reviews', async (req, res) => {
+app.post('/api/audit/reviews', requireAuditAccess, async (req, res) => {
     const { formId, questionId, reviewed, reviewedBy } = req.body;
 
     if (!formId || !questionId || reviewed === undefined) {
@@ -2334,7 +2879,7 @@ app.post('/api/audit/reviews', async (req, res) => {
 // ============================================
 
 // Get all users
-app.get('/api/usuarios', async (req, res) => {
+app.get('/api/usuarios', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'USERS_ACCESS_DENIED', 'Acceso denegado a usuarios.'), async (req, res) => {
     try {
         const { data, error } = await supabase
             .from('users')
@@ -2350,7 +2895,7 @@ app.get('/api/usuarios', async (req, res) => {
 });
 
 // Get user by ID
-app.get('/api/usuarios/:id', async (req, res) => {
+app.get('/api/usuarios/:id', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'USERS_ACCESS_DENIED', 'Acceso denegado a usuarios.'), async (req, res) => {
     try {
         const { id } = req.params;
         const { data, error } = await supabase
@@ -2506,7 +3051,7 @@ app.delete('/api/usuarios/:id', requireAdmin, async (req, res) => {
 
 
 // Get all clientes
-app.get('/api/clientes', async (req, res) => {
+app.get('/api/clientes', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'CLIENTES_ACCESS_DENIED', 'Acceso denegado a clientes.'), async (req, res) => {
     try {
         const { data, error } = await supabase
             .from('clientes')
@@ -2529,7 +3074,7 @@ app.get('/api/clientes', async (req, res) => {
 });
 
 // Get cliente by ID
-app.get('/api/clientes/:id', async (req, res) => {
+app.get('/api/clientes/:id', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'CLIENTES_ACCESS_DENIED', 'Acceso denegado a clientes.'), async (req, res) => {
     const id = req.params.id;
     try {
         const { data, error } = await supabase
@@ -2560,6 +3105,7 @@ app.get('/api/clientes/:id', async (req, res) => {
 
 // Create a new cliente (REQUIERE ROL DE EDITOR)
 app.post('/api/clientes', requireEditor, async (req, res) => {
+    if (isClientRole(req?.user?.role)) return res.status(403).json({success:false,error:'Acceso restringido para cliente.',code:'CLIENT_FORBIDDEN'});
     const { nombre_empresa, nit, direccion, telefono, user_id } = req.body;
     try {
         const { data, error } = await supabase
@@ -2577,6 +3123,7 @@ app.post('/api/clientes', requireEditor, async (req, res) => {
 
 // Update a cliente (REQUIERE ROL DE EDITOR)
 app.put('/api/clientes/:id', requireEditor, async (req, res) => {
+    if (isClientRole(req?.user?.role)) return res.status(403).json({success:false,error:'Acceso restringido para cliente.',code:'CLIENT_FORBIDDEN'});
     const id = req.params.id;
     const { nombre_empresa, nit, direccion, telefono, user_id } = req.body;
     try {
@@ -2594,8 +3141,8 @@ app.put('/api/clientes/:id', requireEditor, async (req, res) => {
     }
 });
 
-// Delete a cliente (REQUIERE ROL DE EDITOR)
-app.delete('/api/clientes/:id', requireEditor, async (req, res) => {
+// Delete a cliente (ESCRITURA DESTRUCTIVA: SOLO ADMINISTRADORES)
+app.delete('/api/clientes/:id', requireDestructive, async (req, res) => {
     const id = req.params.id;
     try {
         const { data, error } = await supabase
@@ -2616,7 +3163,7 @@ app.delete('/api/clientes/:id', requireEditor, async (req, res) => {
 // ============================================
 
 // Get all auditorias
-app.get('/api/auditorias', async (req, res) => {
+app.get('/api/auditorias', requireAuditAccess, async (req, res) => {
     try {
         const { data, error } = await supabase
             .from('auditorias')
@@ -2649,7 +3196,7 @@ app.get('/api/auditorias', async (req, res) => {
 });
 
 // Get auditoria by ID
-app.get('/api/auditorias/:id', async (req, res) => {
+app.get('/api/auditorias/:id', requireAuditAccess, async (req, res) => {
     const id = req.params.id;
     try {
         const { data, error } = await supabase
@@ -2689,7 +3236,7 @@ app.get('/api/auditorias/:id', async (req, res) => {
 });
 
 // Get auditorias by cliente
-app.get('/api/auditorias/cliente/:clienteId', async (req, res) => {
+app.get('/api/auditorias/cliente/:clienteId', requireAuditAccess, async (req, res) => {
     const clienteId = req.params.clienteId;
     try {
         const { data, error } = await supabase
@@ -2714,7 +3261,7 @@ app.get('/api/auditorias/cliente/:clienteId', async (req, res) => {
 });
 
 // Create a new auditoria (REQUIERE ROL DE EDITOR)
-app.post('/api/auditorias', requireEditor, async (req, res) => {
+app.post('/api/auditorias', requireAuditAccess, async (req, res) => {
     const { cliente_id, auditor_id, creado_por, tipo, fecha_inicio, fecha_fin, estado, comentarios } = req.body;
     try {
         const { data, error } = await supabase
@@ -2731,7 +3278,7 @@ app.post('/api/auditorias', requireEditor, async (req, res) => {
 });
 
 // Update an auditoria (REQUIERE ROL DE EDITOR)
-app.put('/api/auditorias/:id', requireEditor, async (req, res) => {
+app.put('/api/auditorias/:id', requireAuditAccess, async (req, res) => {
     const id = req.params.id;
     const { cliente_id, auditor_id, tipo, fecha_inicio, fecha_fin, estado, comentarios } = req.body;
     try {
@@ -2749,8 +3296,8 @@ app.put('/api/auditorias/:id', requireEditor, async (req, res) => {
     }
 });
 
-// Delete an auditoria (REQUIERE ROL DE EDITOR)
-app.delete('/api/auditorias/:id', requireEditor, async (req, res) => {
+// Delete an auditoria (ESCRITURA DESTRUCTIVA: SOLO ADMINISTRADORES)
+app.delete('/api/auditorias/:id', requireDestructive, async (req, res) => {
     const id = req.params.id;
     try {
         const { data, error } = await supabase
@@ -2771,7 +3318,7 @@ app.delete('/api/auditorias/:id', requireEditor, async (req, res) => {
 // ============================================
 
 // Get all hallazgos
-app.get('/api/hallazgos', async (req, res) => {
+app.get('/api/hallazgos', requireAuditAccess, async (req, res) => {
     try {
         const { data, error } = await supabase
             .from('hallazgos')
@@ -2803,7 +3350,7 @@ app.get('/api/hallazgos', async (req, res) => {
 });
 
 // Get hallazgo by ID
-app.get('/api/hallazgos/:id', async (req, res) => {
+app.get('/api/hallazgos/:id', requireAuditAccess, async (req, res) => {
     const id = req.params.id;
     try {
         const { data, error } = await supabase
@@ -2842,7 +3389,7 @@ app.get('/api/hallazgos/:id', async (req, res) => {
 });
 
 // Get hallazgos by auditoria
-app.get('/api/hallazgos/auditoria/:auditoriaId', async (req, res) => {
+app.get('/api/hallazgos/auditoria/:auditoriaId', requireAuditAccess, async (req, res) => {
     const auditoriaId = req.params.auditoriaId;
     try {
         const { data, error } = await supabase
@@ -2867,7 +3414,7 @@ app.get('/api/hallazgos/auditoria/:auditoriaId', async (req, res) => {
 });
 
 // Create a new hallazgo (REQUIERE ROL DE EDITOR)
-app.post('/api/hallazgos', requireEditor, async (req, res) => {
+app.post('/api/hallazgos', requireAuditAccess, async (req, res) => {
     const { auditoria_id, registrado_por, descripcion, severidad, impacto, recomendacion } = req.body;
     try {
         const { data, error } = await supabase
@@ -2884,7 +3431,7 @@ app.post('/api/hallazgos', requireEditor, async (req, res) => {
 });
 
 // Update a hallazgo (REQUIERE ROL DE EDITOR)
-app.put('/api/hallazgos/:id', requireEditor, async (req, res) => {
+app.put('/api/hallazgos/:id', requireAuditAccess, async (req, res) => {
     const id = req.params.id;
     const { auditoria_id, registrado_por, descripcion, severidad, impacto, recomendacion } = req.body;
     try {
@@ -2902,8 +3449,8 @@ app.put('/api/hallazgos/:id', requireEditor, async (req, res) => {
     }
 });
 
-// Delete a hallazgo (REQUIERE ROL DE EDITOR)
-app.delete('/api/hallazgos/:id', requireEditor, async (req, res) => {
+// Delete a hallazgo (ESCRITURA DESTRUCTIVA: SOLO ADMINISTRADORES)
+app.delete('/api/hallazgos/:id', requireDestructive, async (req, res) => {
     const id = req.params.id;
     try {
         const { data, error } = await supabase
@@ -2924,7 +3471,7 @@ app.delete('/api/hallazgos/:id', requireEditor, async (req, res) => {
 // ============================================
 
 // Get all acciones_correctivas
-app.get('/api/acciones-correctivas', async (req, res) => {
+app.get('/api/acciones-correctivas', requireAuditAccess, async (req, res) => {
     try {
         const { data, error } = await supabase
             .from('acciones_correctivas')
@@ -2955,7 +3502,7 @@ app.get('/api/acciones-correctivas', async (req, res) => {
 });
 
 // Get accion correctiva by ID
-app.get('/api/acciones-correctivas/:id', async (req, res) => {
+app.get('/api/acciones-correctivas/:id', requireAuditAccess, async (req, res) => {
     const id = req.params.id;
     try {
         const { data, error } = await supabase
@@ -2993,7 +3540,7 @@ app.get('/api/acciones-correctivas/:id', async (req, res) => {
 });
 
 // Get acciones correctivas by hallazgo
-app.get('/api/acciones-correctivas/hallazgo/:hallazgoId', async (req, res) => {
+app.get('/api/acciones-correctivas/hallazgo/:hallazgoId', requireAuditAccess, async (req, res) => {
     const hallazgoId = req.params.hallazgoId;
     try {
         const { data, error } = await supabase
@@ -3011,7 +3558,7 @@ app.get('/api/acciones-correctivas/hallazgo/:hallazgoId', async (req, res) => {
 });
 
 // Create a new accion correctiva (REQUIERE ROL DE EDITOR)
-app.post('/api/acciones-correctivas', requireEditor, async (req, res) => {
+app.post('/api/acciones-correctivas', requireAuditAccess, async (req, res) => {
     const { hallazgo_id, descripcion, responsable, fecha_limite, estado, evidencia_url } = req.body;
     try {
         const { data, error } = await supabase
@@ -3028,7 +3575,7 @@ app.post('/api/acciones-correctivas', requireEditor, async (req, res) => {
 });
 
 // Update an accion correctiva (REQUIERE ROL DE EDITOR)
-app.put('/api/acciones-correctivas/:id', requireEditor, async (req, res) => {
+app.put('/api/acciones-correctivas/:id', requireAuditAccess, async (req, res) => {
     const id = req.params.id;
     const { hallazgo_id, descripcion, responsable, fecha_limite, estado, evidencia_url } = req.body;
     try {
@@ -3046,8 +3593,8 @@ app.put('/api/acciones-correctivas/:id', requireEditor, async (req, res) => {
     }
 });
 
-// Delete an accion correctiva (REQUIERE ROL DE EDITOR)
-app.delete('/api/acciones-correctivas/:id', requireEditor, async (req, res) => {
+// Delete an accion correctiva (ESCRITURA DESTRUCTIVA: SOLO ADMINISTRADORES)
+app.delete('/api/acciones-correctivas/:id', requireDestructive, async (req, res) => {
     const id = req.params.id;
     try {
         const { data, error } = await supabase
@@ -3179,7 +3726,7 @@ app.post('/api/bitacora', async (req, res) => {
 });
 
 // Delete a bitacora entry
-app.delete('/api/bitacora/:id', async (req, res) => {
+app.delete('/api/bitacora/:id', requireDestructive, async (req, res) => {
     const id = req.params.id;
     try {
         const { data, error } = await supabase
@@ -3263,7 +3810,7 @@ app.post('/api/auth/logout', async (req, res) => {
 });
 
 // Endpoint para procesar archivos y hacer consultas IA
-app.post('/api/ai/process-files', upload.array('files', 5), async (req, res) => {
+app.post('/api/ai/process-files', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'AI_ACCESS_DENIED', 'Acceso restringido al asistente IA.'), upload.array('files', 5), async (req, res) => {
     try {
         const { prompt, context = 'soporte' } = req.body;
         const files = req.files || [];
@@ -3323,7 +3870,7 @@ app.post('/api/ai/process-files', upload.array('files', 5), async (req, res) => 
 });
 
 // Endpoint proxy para llamadas a IA
-app.post('/api/ai/call', async (req, res) => {
+app.post('/api/ai/call', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'AI_ACCESS_DENIED', 'Acceso restringido al asistente IA.'), async (req, res) => {
     try {
         const { prompt, context = 'soporte', provider = 'openai', options = {} } = req.body;
 
@@ -3388,7 +3935,7 @@ async function callOpenAI(prompt, systemPrompt, maxTokens, temperature) {
 }
 
 // Endpoint para análisis de logs
-app.post('/api/ai/analyze-logs', async (req, res) => {
+app.post('/api/ai/analyze-logs', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'AI_ACCESS_DENIED', 'Acceso restringido al asistente IA.'), async (req, res) => {
     try {
         const { logs, analysisType = 'general' } = req.body;
 
@@ -3425,7 +3972,7 @@ app.post('/api/ai/analyze-logs', async (req, res) => {
 });
 
 // Endpoint para generar reportes
-app.post('/api/ai/generate-report', async (req, res) => {
+app.post('/api/ai/generate-report', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'AI_ACCESS_DENIED', 'Acceso restringido a reportes IA.'), async (req, res) => {
     try {
         const { data, reportType = 'general' } = req.body;
 
@@ -3456,7 +4003,7 @@ app.post('/api/ai/generate-report', async (req, res) => {
 // Nuevo endpoint para obtener el último conjunto de datos de Excel
 app.get('/api/excel/latest', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { entity_id, commitment_id } = req.query;
         // ?summary=1 devuelve solo los metadatos del dataset (sin las hojas del Excel).
         // Lo usan las secciones que solo necesitan el id; sin el parámetro la respuesta no cambia.
@@ -3583,7 +4130,7 @@ app.get('/api/excel/latest', async (req, res) => {
 // Endpoint para guardar datos procesados temporalmente
 app.post('/api/excel/save-temp-data', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { files, mappings, entity_id, commitment_id } = req.body;
         
         console.log('💾 Save temp data request - User ID:', userId, 'Entity ID:', entity_id, 'Commitment ID:', commitment_id);
@@ -3703,7 +4250,7 @@ app.post('/api/excel/process-mapping', async (req, res) => {
         }
 
         // Obtener el conjunto de datos de la base de datos
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         
         const { data: conjuntoData, error: conjuntoError } = await supabase
             .from('conjuntos_datos')
@@ -4576,7 +5123,7 @@ function analyzeSheetQuality(dataRows) {
 app.post('/api/excel/save-accounts', async (req, res) => {
     try {
         const { accounts, totalDebits, totalCredits, fileName } = req.body;
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         
         if (!accounts || !Array.isArray(accounts)) {
             return res.status(400).json({ success: false, error: 'Datos de cuentas inválidos' });
@@ -4750,7 +5297,7 @@ function generateFinancialStatements(accounts, classifications) {
 // Endpoint para obtener conjuntos de datos
 app.get('/api/excel/datasets', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { entity_id, commitment_id } = req.query;
         
         console.log('🔍🔍🔍 DIAGNÓSTICO /api/excel/datasets:');
@@ -5042,10 +5589,10 @@ async function deleteDatasetCascade(datasetId) {
     return { success: true, cuentasEliminadas };
 }
 
-app.delete('/api/conjuntos/:id', async (req, res) => {
+app.delete('/api/conjuntos/:id', requireDestructive, async (req, res) => {
     try {
         const datasetId = req.params.id;
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         
         if (!datasetId) {
             return res.status(400).json({ success: false, error: 'ID del dataset es requerido' });
@@ -5113,7 +5660,7 @@ app.delete('/api/conjuntos/:id', async (req, res) => {
 app.post('/api/excel/process-temp', upload.array('files', 5), async (req, res) => {
     try {
         const files = req.files || [];
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const entityId = req.headers['entity-id'];
         const commitmentId = req.headers['commitment-id'];
         
@@ -5125,7 +5672,7 @@ app.post('/api/excel/process-temp', upload.array('files', 5), async (req, res) =
         
         if (!userId) {
             console.error('❌ Process - No user ID provided in headers');
-            return res.status(401).json({ success: false, error: 'Usuario no autenticado. Se requiere user-id en los headers.' });
+            return res.status(401).json({ success: false, error: 'Usuario no autenticado. Se requiere una sesión válida.' });
         }
 
         // Validar tamaño máximo de archivos (10MB por archivo)
@@ -5219,7 +5766,7 @@ app.post('/api/excel/process-temp', upload.array('files', 5), async (req, res) =
 app.post('/api/excel/upload', upload.array('files', 5), async (req, res) => {
     try {
         const files = req.files || [];
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const entityId = req.body.entity_id || req.headers['entity-id'];
         const commitmentId = req.body.commitment_id || req.headers['commitment-id'];
         
@@ -5231,7 +5778,7 @@ app.post('/api/excel/upload', upload.array('files', 5), async (req, res) => {
         
         if (!userId) {
             console.error('❌ Upload - No user ID provided in headers');
-            return res.status(401).json({ success: false, error: 'Usuario no autenticado. Se requiere user-id en los headers.' });
+            return res.status(401).json({ success: false, error: 'Usuario no autenticado. Se requiere una sesión válida.' });
         }
 
         const processedFiles = [];
@@ -5355,7 +5902,7 @@ app.post('/api/excel/upload', upload.array('files', 5), async (req, res) => {
         console.error('Stack trace:', error.stack);
         console.error('Headers recibidos:', req.headers);
         console.error('Files recibidos:', req.files?.length || 0);
-        console.error('User ID:', req.user?.id || req.headers['user-id']);
+        console.error('User ID:', getAuthenticatedUserId(req));
         res.status(500).json({ 
             success: false, 
             error: 'Error interno del servidor',
@@ -5533,7 +6080,7 @@ const accountsCache = new Map();
 // Endpoint para obtener cuentas no asignadas
 app.get('/api/accounts/unassigned', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const entityId = req.headers['entity-id'] || req.query.entity_id || null;
         const commitmentId = req.headers['commitment-id'] || req.query.commitment_id || null;
         const cacheKey = `accounts_${userId}_${entityId || 'none'}_${commitmentId || 'none'}`;
@@ -5725,7 +6272,7 @@ app.get('/api/accounts/unassigned', async (req, res) => {
 // Endpoint para limpiar cache de cuentas (útil para desarrollo)
 app.post('/api/accounts/clear-cache', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const entityId = req.headers['entity-id'] || req.body?.entity_id || null;
         const commitmentId = req.headers['commitment-id'] || req.body?.commitment_id || null;
         const cacheKey = `accounts_${userId}_${entityId || 'none'}_${commitmentId || 'none'}`;
@@ -5996,7 +6543,7 @@ app.post('/api/assignments/batch-save', async (req, res) => {
         const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
         const realUserId = uuidRegex.test(String(userId)) ? userId : null;
         if (!realUserId) {
-            return res.status(400).json({ success: false, error: 'user-id no válido' });
+            return res.status(401).json({ success: false, error: 'No se pudo verificar la identidad del usuario' });
         }
 
         const PAGE_SIZE = 1000;
@@ -6151,7 +6698,7 @@ app.post('/api/assignments/batch-save', async (req, res) => {
 });
 
 // Guardar nombres personalizados de grupos
-app.post('/api/group-names/save', async (req, res) => {
+app.post('/api/group-names/save', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'GROUP_NAMES_DENIED', 'Acceso denegado.'), async (req, res) => {
     try {
         const { datasetId, groupNames } = req.body;
         const userId = req.user.id; // identidad verificada por authenticateToken (no la cabecera user-id)
@@ -6231,7 +6778,7 @@ app.post('/api/group-names/save', async (req, res) => {
 });
 
 // Obtener nombres personalizados de grupos
-app.get('/api/group-names/:datasetId', async (req, res) => {
+app.get('/api/group-names/:datasetId', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior','cliente'], 'GROUP_NAMES_DENIED', 'Acceso denegado.'), async (req, res) => {
     try {
         const { datasetId } = req.params;
         const userId = req.user.id; // identidad verificada por authenticateToken (no la cabecera user-id)
@@ -6389,11 +6936,11 @@ app.get('/api/assignments/:datasetId', async (req, res) => {
     }
 });
 
-// Eliminar asignación
-app.delete('/api/assignments/:assignmentId', async (req, res) => {
+// Eliminar asignación (ESCRITURA DESTRUCTIVA: SOLO ADMINISTRADORES)
+app.delete('/api/assignments/:assignmentId', requireDestructive, async (req, res) => {
     try {
         const { assignmentId } = req.params;
-        const userId = req.user.id; // identidad verificada por authenticateToken (no la cabecera user-id)
+        const userId = getAuthenticatedUserId(req); // identidad verificada por authenticateToken
         
         const { error } = await supabase
             .from('account_assignments')
@@ -6570,11 +7117,11 @@ app.get('/api/adjustments/:datasetId', async (req, res) => {
     }
 });
 
-// Eliminar ajuste financiero
-app.delete('/api/adjustments/:adjustmentId', async (req, res) => {
+// Eliminar ajuste financiero (ESCRITURA DESTRUCTIVA: SOLO ADMINISTRADORES)
+app.delete('/api/adjustments/:adjustmentId', requireDestructive, async (req, res) => {
     try {
         const { adjustmentId } = req.params;
-        const userId = req.user.id; // identidad verificada por authenticateToken (no la cabecera user-id)
+        const userId = getAuthenticatedUserId(req); // identidad verificada por authenticateToken
         
         if (!userId) {
             return res.status(400).json({ 
@@ -7607,7 +8154,7 @@ app.get('/api/financial-groups-results/:datasetId/latest', async (req, res) => {
     if (!datasetId || !userId) {
         return res.status(400).json({
             success: false,
-            error: 'Se requiere datasetId y user-id en los headers'
+            error: 'Se requiere datasetId y una sesión autenticada'
         });
     }
 
@@ -7670,7 +8217,7 @@ app.get('/api/financial-groups-results/:datasetId/history', async (req, res) => 
     if (!datasetId || !userId) {
         return res.status(400).json({
             success: false,
-            error: 'Se requiere datasetId y user-id en los headers'
+            error: 'Se requiere datasetId y una sesión autenticada'
         });
     }
 
@@ -7778,7 +8325,7 @@ app.get('/api/accounts/by-code/:code', async (req, res) => {
         if (!code || !userId) {
             return res.status(400).json({
                 success: false,
-                error: 'Se requiere code y user-id en los headers'
+                error: 'Se requiere code y una sesión autenticada'
             });
         }
         
@@ -8499,7 +9046,7 @@ app.get('/api/consultas/archivo', async (req, res) => {
 });
 
 // Eliminar un archivo del bucket
-app.delete('/api/consultas/archivo', async (req, res) => {
+app.delete('/api/consultas/archivo', requireDestructive, async (req, res) => {
     try {
         const filePath = req.body?.path || req.query.path;
         if (!filePath) {
@@ -9085,8 +9632,8 @@ app.post('/api/enviar-consulta', async (req, res) => {
 // ============================================
 
 // Get user notifications
-app.get('/api/notifications', async (req, res) => {
-    const userId = req.user?.id || req.headers['user-id'] || req.query.user_id;
+app.get('/api/notifications', requireAuth, async (req, res) => {
+    const userId = getAuthenticatedUserId(req);
     
     if (!userId) {
         return res.status(401).json({ success: false, error: 'User ID required' });
@@ -9116,8 +9663,8 @@ app.get('/api/notifications', async (req, res) => {
 });
 
 // Create new notification
-app.post('/api/notifications', async (req, res) => {
-    const userId = req.user?.id || req.headers['user-id'];
+app.post('/api/notifications', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'NOTIFICATIONS_DENIED', 'No autorizado para crear notificaciones.'), async (req, res) => {
+    const userId = getAuthenticatedUserId(req);
     const { title, message, type = 'info', metadata = null } = req.body;
     
     if (!userId || !title || !message) {
@@ -9157,9 +9704,9 @@ app.post('/api/notifications', async (req, res) => {
 });
 
 // Mark notification as read
-app.put('/api/notifications/:id/read', async (req, res) => {
+app.put('/api/notifications/:id/read', requireAuth, async (req, res) => {
     const { id } = req.params;
-    const userId = req.user?.id || req.headers['user-id'];
+    const userId = getAuthenticatedUserId(req);
     
     console.log(`🔍 Mark notification as read - ID: ${id}, User: ${userId}`);
     
@@ -9327,8 +9874,8 @@ app.put('/api/notifications/:id/read', async (req, res) => {
 });
 
 // Mark all notifications as read
-app.put('/api/notifications/read-all', async (req, res) => {
-    const userId = req.user?.id || req.headers['user-id'];
+app.put('/api/notifications/read-all', requireAuth, async (req, res) => {
+    const userId = getAuthenticatedUserId(req);
     
     if (!userId) {
         return res.status(401).json({ success: false, error: 'User ID required' });
@@ -9362,9 +9909,9 @@ app.put('/api/notifications/read-all', async (req, res) => {
 });
 
 // Delete notification
-app.delete('/api/notifications/:id', async (req, res) => {
+app.delete('/api/notifications/:id', requireAuth, async (req, res) => {
     const { id } = req.params;
-    const userId = req.user?.id || req.headers['user-id'];
+    const userId = getAuthenticatedUserId(req);
     
     if (!userId) {
         return res.status(401).json({ success: false, error: 'User ID required' });
@@ -9399,7 +9946,7 @@ app.delete('/api/notifications/:id', async (req, res) => {
 // Guardar subcarpeta
 app.post('/api/subfolders/save', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { nombre, descripcion, categoria, subcategoria, parent_folder_id, metadata } = req.body;
         const entityId = req.headers['entity-id'] || req.body.entity_id || null;
         const commitmentId = req.headers['commitment-id'] || req.body.commitment_id || null;
@@ -9465,7 +10012,7 @@ app.post('/api/subfolders/save', async (req, res) => {
 // Mover subcarpeta dentro de otra carpeta (o a la raíz con parentFolderId = null)
 app.put('/api/subfolders/move', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { folderId, parentFolderId } = req.body;
 
         if (!userId) {
@@ -9505,7 +10052,7 @@ app.put('/api/subfolders/move', async (req, res) => {
 // Renombrar subcarpeta
 app.put('/api/subfolders/rename', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { folderId, nombre } = req.body;
 
         if (!userId) {
@@ -9542,7 +10089,7 @@ app.put('/api/subfolders/rename', async (req, res) => {
 // Guardar subdocumento
 app.post('/api/subdocuments/save', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { categoria, subcategoria, tipo, titulo, contenido, metadata, parent_folder_id } = req.body;
         const entityId = req.headers['entity-id'] || req.body.entity_id || null;
         const commitmentId = req.headers['commitment-id'] || req.body.commitment_id || null;
@@ -9598,7 +10145,7 @@ app.post('/api/subdocuments/save', async (req, res) => {
 // Obtener subcarpetas de una subcategoría
 app.get('/api/subfolders/:categoria/:subcategoria', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { categoria, subcategoria } = req.params;
         const { entity_id, commitment_id } = req.query;
         
@@ -9644,9 +10191,9 @@ app.get('/api/subfolders/:categoria/:subcategoria', async (req, res) => {
 });
 
 // Eliminar subcarpeta
-app.delete('/api/subfolders/delete', async (req, res) => {
+app.delete('/api/subfolders/delete', requireDestructive, async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { folderId } = req.body;
         
         if (!userId) {
@@ -9733,9 +10280,9 @@ app.delete('/api/subfolders/delete', async (req, res) => {
 });
 
 // Eliminar subdocumento
-app.delete('/api/subdocuments/delete', async (req, res) => {
+app.delete('/api/subdocuments/delete', requireDestructive, async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { documentId } = req.body;
         
         if (!userId) {
@@ -9788,7 +10335,7 @@ app.delete('/api/subdocuments/delete', async (req, res) => {
 // Obtener un subdocumento por ID
 app.post('/api/subdocuments/get', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { documentId } = req.body;
         
         if (!userId) {
@@ -9827,7 +10374,7 @@ app.post('/api/subdocuments/get', async (req, res) => {
 // Actualizar subdocumento
 app.put('/api/subdocuments/update', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { documentId, titulo, contenido, metadata } = req.body;
         
         if (!userId) {
@@ -9888,7 +10435,7 @@ app.put('/api/subdocuments/update', async (req, res) => {
 // Subir archivo a subdocumentos
 app.post('/api/subdocuments/upload', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { 
             categoria, 
             subcategoria, 
@@ -9965,7 +10512,7 @@ app.post('/api/subdocuments/upload', async (req, res) => {
 // Obtener un subdocumento específico por ID
 app.get('/api/subdocuments/document/:documentId', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { documentId } = req.params;
         
         console.log(`🔍 Buscando documento: ${documentId} para usuario: ${userId}`);
@@ -10011,7 +10558,7 @@ app.get('/api/subdocuments/document/:documentId', async (req, res) => {
 // Descargar archivo de subdocumento
 app.get('/api/subdocuments/download/:documentId', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { documentId } = req.params;
         
         if (!userId) {
@@ -10155,7 +10702,7 @@ app.get('/api/subdocuments/download/:documentId', async (req, res) => {
 // Obtener URL del documento para el visor de PDF
 app.get('/api/subdocuments/document/:documentId/download', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { documentId } = req.params;
         
         if (!userId) {
@@ -10213,7 +10760,7 @@ app.get('/api/subdocuments/document/:documentId/download', async (req, res) => {
 // Obtener subdocumentos de una subcategoría
 app.get('/api/subdocuments/:categoria/:subcategoria', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { categoria, subcategoria } = req.params;
         const { entity_id, commitment_id } = req.query;
         
@@ -10297,7 +10844,7 @@ app.get('/api/subdocuments/:categoria/:subcategoria', async (req, res) => {
 // Obtener todos los subdocumentos de un contexto (entity/commitment) sin filtrar por categoría/subcategoría
 app.get('/api/subdocuments/context', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { entity_id, commitment_id, tipo } = req.query;
 
         if (!userId) {
@@ -10383,7 +10930,7 @@ app.get('/api/subdocuments/context', async (req, res) => {
 // Descargar archivo de subdocumento
 app.get('/api/subdocuments/download/:documentId', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { documentId } = req.params;
         
         if (!userId) {
@@ -10529,7 +11076,7 @@ app.get('/api/subdocuments/download/:documentId', async (req, res) => {
 // Actualizar subdocumento por ID
 app.put('/api/subdocuments/:documentId', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { documentId } = req.params;
         const { titulo, contenido, metadata } = req.body;
         
@@ -10588,9 +11135,9 @@ app.put('/api/subdocuments/:documentId', async (req, res) => {
 });
 
 // Eliminar subdocumento por ID
-app.delete('/api/subdocuments/:documentId', async (req, res) => {
+app.delete('/api/subdocuments/:documentId', requireDestructive, async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { documentId } = req.params;
         
         if (!userId) {
@@ -10696,7 +11243,7 @@ app.get('/api/users/id/:userId', async (req, res) => {
 app.post('/api/formularios/save', async (req, res) => {
     try {
         console.log('=== INICIO POST /api/formularios/save ===');
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { 
             form_id, 
             form_title, 
@@ -10856,7 +11403,7 @@ app.post('/api/formularios/save', async (req, res) => {
 // Obtener formularios (por ID o todos los del contexto)
 app.post('/api/formularios/get', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const {
             form_id,
             subdocument_id,
@@ -10943,7 +11490,7 @@ app.post('/api/formularios/get', async (req, res) => {
 // Listar todos los formularios del usuario
 app.get('/api/formularios/list', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { entity_id, commitment_id, form_id_prefix } = req.query;
 
         if (!userId) {
@@ -10997,7 +11544,7 @@ app.get('/api/formularios/list', async (req, res) => {
 // Eliminar formulario por form_id y contexto (usado para quitar vínculos de documentos)
 app.post('/api/formularios/delete', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { form_id, entity_id = null, commitment_id = null } = req.body;
 
         if (!userId) {
@@ -11046,11 +11593,10 @@ app.post('/api/formularios/approval', async (req, res) => {
         console.log('=== INICIO POST /api/formularios/approval ===');
         console.log('📥 Body recibido:', JSON.stringify(req.body, null, 2));
         console.log('📥 Headers:', {
-            'user-id': req.headers['user-id'],
             'content-type': req.headers['content-type']
         });
 
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const {
             form_response_id,
             form_id,
@@ -11375,7 +11921,7 @@ app.post('/api/formularios/approval/remove', async (req, res) => {
         console.log('=== INICIO POST /api/formularios/approval/remove ===');
         console.log('📥 Body recibido:', JSON.stringify(req.body, null, 2));
 
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const {
             form_response_id,
             form_id,
@@ -11499,7 +12045,7 @@ app.post('/api/formularios/approval/remove', async (req, res) => {
 // Obtener aprobaciones de un formulario (todas o por sección específica)
 app.get('/api/formularios/approval/:formResponseId', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         const { formResponseId } = req.params;
         const { section } = req.query; // Parámetro opcional para filtrar por sección
 
@@ -11575,7 +12121,7 @@ ensureFormAttachmentsBucket();
 // Subir un adjunto de formulario (evidencia, conciliación, etc.)
 app.post('/api/formularios/attachment', upload.single('file'), async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
@@ -11617,7 +12163,7 @@ app.post('/api/formularios/attachment', upload.single('file'), async (req, res) 
 // Descargar un adjunto de formulario
 app.get('/api/formularios/attachment', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
@@ -11692,7 +12238,7 @@ app.get('/api/test-entities', requireAdmin, async (req, res) => {
 // Guardar anotaciones de un PDF
 app.post('/api/pdf-annotations', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
@@ -11785,7 +12331,7 @@ app.post('/api/pdf-annotations', async (req, res) => {
 // Obtener anotaciones de un PDF
 app.get('/api/pdf-annotations', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
@@ -11824,7 +12370,7 @@ app.get('/api/pdf-annotations', async (req, res) => {
 // Exportar PDF con anotaciones integradas
 app.post('/api/pdf-annotations/export', async (req, res) => {
     try {
-        const userId = req.user?.id || req.headers['user-id'];
+        const userId = getAuthenticatedUserId(req);
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }

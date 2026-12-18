@@ -57,6 +57,96 @@
     const VALID_GLOBAL_ROLES = ['admin', 'user'];
 
     /**
+     * VISIBILIDAD POR ROL (CLIENTE)
+     * - Cliente: solo ve entidades/compromisos asignados.
+     * - Resto de roles: acceso total.
+     * - Asignación directa por compromiso: commitments.clients / assigned_client_ids.
+     * - Entidades: por entity_users (cliente) o por entidad vinculada a compromisos asignados.
+     */
+    const CLIENT_ROLE_NAMES = ['cliente', 'client'];
+    function normalizeRoleName(role) { return String(role || '').trim().toLowerCase(); }
+    function isClientRole(role) { return CLIENT_ROLE_NAMES.includes(normalizeRoleName(role)); }
+    async function getCurrentUserContext() {
+        try { if (window.currentUserReady && typeof window.currentUserReady.then === 'function') await window.currentUserReady; } catch (_) {}
+        const user = window.currentUser || window.currentUserProfile || null;
+        const id = user?.id || user?.user_id || null;
+        const role = normalizeRoleName(user?.role || user?.user_role || '');
+        return { user, id, role };
+    }
+    function parseIdCollection(value) {
+        if (value == null) return [];
+        let raw = value;
+        if (typeof raw === 'string') {
+            const trimmed = raw.trim();
+            if (!trimmed) return [];
+            try { raw = JSON.parse(trimmed); } catch (_) { raw = trimmed.split(',').map(s => s.trim()).filter(Boolean); }
+        }
+        if (!Array.isArray(raw)) raw = [raw];
+        return raw.map(item => {
+            if (item == null) return null;
+            if (typeof item === 'string' || typeof item === 'number') return String(item);
+            if (typeof item === 'object') return String(item.id || item.user_id || item.client_id || item.value || '');
+            return null;
+        }).map(v => (v == null ? '' : String(v).trim())).filter(Boolean);
+    }
+    function extractAssignedClientIds(record) {
+        if (!record || typeof record !== 'object') return [];
+        const candidates = [record.clients, record.assigned_client_ids, record.assigned_clients, record.client_ids, record.clientes, record.assignedClientIds, record.assignedClients];
+        const ids = new Set();
+        candidates.forEach(c => parseIdCollection(c).forEach(id => ids.add(String(id))));
+        ['client_id','cliente_id','assigned_client_id'].forEach(k => { const v = record[k]; if (v != null && String(v).trim()) ids.add(String(v).trim()); });
+        return [...ids];
+    }
+    function isRecordAssignedToClient(record, userId) {
+        if (!userId) return false;
+        return extractAssignedClientIds(record).includes(String(userId));
+    }
+    async function fetchClientAssignedEntityIds(client, userId) {
+        const ids = new Set();
+        if (!client || !userId) return ids;
+        try {
+            const { data, error } = await client.from('entity_users').select('entity_id').eq('user_id', userId).eq('role', 'cliente');
+            if (!error && Array.isArray(data)) data.forEach(r => { if (r && r.entity_id != null) ids.add(String(r.entity_id)); });
+        } catch (_) {}
+        return ids;
+    }
+    async function fetchCommitmentsForClientFilter(client) {
+        if (!client) return [];
+        try { const { data, error } = await client.from('commitments').select('*'); if (error) return []; return Array.isArray(data) ? data : []; } catch (_) { return []; }
+    }
+    function filterCommitmentsForClient(commitments, userId) {
+        const list = Array.isArray(commitments) ? commitments : [];
+        if (!userId) return [];
+        return list.filter(c => isRecordAssignedToClient(c, userId));
+    }
+    function collectCommitmentEntityRefs(commitments) {
+        const refs = new Set();
+        (commitments || []).forEach(c => { if (!c) return; [c.entity_id,c.entity,c.entityId,c.entity_uuid,c.entity_ref].forEach(v => { if (v != null && String(v).trim()) refs.add(String(v).trim()); }); });
+        return refs;
+    }
+    function entityMatchesRefs(entity, refs) {
+        if (!entity || !refs || refs.size === 0) return false;
+        return [entity.id, entity.entity_id, entity.uuid, entity.code].some(v => v != null && refs.has(String(v).trim()));
+    }
+    async function filterEntitiesForClient(client, entities, userId) {
+        const list = Array.isArray(entities) ? entities : [];
+        if (!userId) return [];
+        const [assignedEntityIds, allCommitments] = await Promise.all([fetchClientAssignedEntityIds(client, userId), fetchCommitmentsForClientFilter(client)]);
+        const assignedCommitments = filterCommitmentsForClient(allCommitments, userId);
+        const commitmentEntityRefs = collectCommitmentEntityRefs(assignedCommitments);
+        return list.filter(entity => {
+            const entityId = entity?.id != null ? String(entity.id) : null;
+            const entityCode = entity?.entity_id != null ? String(entity.entity_id) : null;
+            if (entityId && assignedEntityIds.has(entityId)) return true;
+            if (entityCode && assignedEntityIds.has(entityCode)) return true;
+            if (isRecordAssignedToClient(entity, userId)) return true;
+            if (entityMatchesRefs(entity, commitmentEntityRefs)) return true;
+            return false;
+        });
+    }
+
+
+    /**
      * ==========================================
      * HELPER: MÓDULOS SEGUROS - TOLERANCIA A TABLAS INEXISTENTES
      * ==========================================
@@ -313,7 +403,17 @@
                 }
 
                 // Garantizar que siempre retornamos un array
-                return { data: data || [], error: null };
+                let entities = Array.isArray(data) ? data : [];
+                // Filtro centralizado: cliente solo ve entidades asignadas
+                try {
+                    const ctx = await getCurrentUserContext();
+                    if (isClientRole(ctx.role)) {
+                        entities = await filterEntitiesForClient(client, entities, ctx.id);
+                    }
+                } catch (filterErr) {
+                    console.warn('[Entities.list] No se pudo aplicar filtro por rol cliente:', filterErr?.message || filterErr);
+                }
+                return { data: entities || [], error: null };
             } catch (err) {
                 console.error('❌ [Entities.list] Excepción:', err);
                 return { data: [], error: err.message };
@@ -477,6 +577,18 @@
                     return { success: true, data: null };
                 }
 
+                // Filtro centralizado: cliente solo puede ver entidad asignada
+                try {
+                    const ctx = await getCurrentUserContext();
+                    if (isClientRole(ctx.role)) {
+                        const allowed = await filterEntitiesForClient(client, data ? [data] : [], ctx.id);
+                        if (!allowed.length) {
+                            return { success: false, data: null, error: 'Acceso denegado: entidad no asignada al cliente' };
+                        }
+                    }
+                } catch (filterErr) {
+                    console.warn('[Entities.getById] No se pudo aplicar filtro por rol cliente:', filterErr?.message || filterErr);
+                }
                 return { success: true, data };
             } catch (err) {
                 console.warn('⚠️ [Entities.getById] Excepción:', err.message);
@@ -1006,7 +1118,39 @@
      * ✅ Tolera tabla inexistente: retorna { success, data: [] }
      * ✅ GARANTÍA: window.API.Commitments SIEMPRE existe, nunca undefined
      */
-    const CommitmentsModule = createSafeModule('commitments');
+    const CommitmentsModule = (() => {
+        const base = createSafeModule('commitments');
+        return {
+            ...base,
+            async getAll() {
+                const result = await base.getAll();
+                try {
+                    const ctx = await getCurrentUserContext();
+                    if (result && result.success && isClientRole(ctx.role)) {
+                        result.data = filterCommitmentsForClient(result.data || [], ctx.id);
+                    }
+                } catch (filterErr) {
+                    console.warn('[Commitments.getAll] No se pudo aplicar filtro por rol cliente:', filterErr?.message || filterErr);
+                }
+                return result;
+            },
+            async getById(id) {
+                const result = await base.getById(id);
+                try {
+                    const ctx = await getCurrentUserContext();
+                    if (isClientRole(ctx.role)) {
+                        const allowed = result && result.data && isRecordAssignedToClient(result.data, ctx.id);
+                        if (!allowed) {
+                            return { success: false, data: null, error: 'Acceso denegado: compromiso no asignado al cliente' };
+                        }
+                    }
+                } catch (filterErr) {
+                    console.warn('[Commitments.getById] No se pudo aplicar filtro por rol cliente:', filterErr?.message || filterErr);
+                }
+                return result;
+            }
+        };
+    })();
 
     /**
      * Módulo: Usuarios
