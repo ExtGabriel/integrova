@@ -114,6 +114,7 @@ async function restoreUserSession() {
 let activeUsersInterval = null;
 
 function startActiveUsersAutoUpdate() {
+    if (window.currentUser?.role === 'cliente') return;
     // Clear existing interval if any
     if (activeUsersInterval) {
         clearInterval(activeUsersInterval);
@@ -392,6 +393,15 @@ async function loadDashboardData() {
         const commitmentsData = commitmentsResponse.success && commitmentsResponse.data && Array.isArray(commitmentsResponse.data) ? commitmentsResponse.data : [];
         const activeCommitments = commitmentsData.filter(c => c.status !== 'completed').length;
         document.getElementById('activeCommitmentsCount').textContent = activeCommitments;
+
+        // Actividad reciente (para cliente el filtrado ocurre dentro de loadRecentActivities)
+        loadRecentActivities();
+
+        // Usuarios con sesión activa: tarjeta solo para roles internos
+        if (window.currentUser?.role === 'cliente') {
+            await registerCurrentSession(); // el cliente sigue contando como sesión activa para los internos
+            return;
+        }
 
         // Load users count with defensive API access
         const usersResponse = API?.Users?.getAll
@@ -1233,36 +1243,59 @@ async function syncNotificationAsRead(notificationId) {
 // Load recent activities from API
 async function loadRecentActivities() {
     const activitiesList = document.getElementById('recentActivitiesList');
+    if (!activitiesList) return;
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
     try {
-        // Get recent records from API (with defensive check)
-        const recordsResponse = API?.Records?.getAll
-            ? await API.Records.getAll({ limit: 10, offset: 0 })
-            : { success: false, data: [] };
-        if (!recordsResponse) {
-            console.warn('⚠️ API.Records no disponible en loadRecentActivities, usando fallback []');
+        const me = window.currentUser || {};
+        const isCliente = me.role === 'cliente';
+        let records = [];
+
+        // 1) Backend /api/records: ordenado y, para cliente, filtrado en servidor
+        try {
+            const apiBase = (window.API_BASE_URL || window.APP_CONFIG?.API_BASE_URL || window.location.origin || '').replace(/\/$/, '');
+            const params = new URLSearchParams({ limit: '10', offset: '0' });
+            if (isCliente) params.set('username', me.username || me.name || me.email || '');
+            const resp = await window.authenticatedFetch(`${apiBase}/api/records?${params}`);
+            if (resp.ok) {
+                const result = await resp.json();
+                const payload = result?.data;
+                records = Array.isArray(payload) ? payload : (Array.isArray(payload?.data) ? payload.data : []);
+            }
+        } catch (e) {
+            console.warn('⚠️ /api/records no disponible, usando fallback:', e.message);
         }
 
-        if (!recordsResponse?.success) {
-            console.warn('⚠️ Error al cargar actividades recientes, usando datos vacíos');
+        // 2) Fallback: tabla records vía Supabase
+        if (!records.length && API?.Records?.getAll) {
+            const r = await API.Records.getAll();
+            records = r?.success && Array.isArray(r.data) ? r.data : [];
         }
 
-        const records = recordsResponse?.success && recordsResponse?.data && Array.isArray(recordsResponse.data) ? recordsResponse.data : [];
+        // Cliente: solo sus propias acciones (defensa adicional en el front)
+        if (isCliente) {
+            const mine = [me.username, me.name, me.full_name, me.email]
+                .filter(Boolean).map(v => String(v).toLowerCase());
+            records = records.filter(rec => rec.username && mine.includes(String(rec.username).toLowerCase()));
+        }
+
+        records = records
+            .sort((a, b) => new Date(b.timestamp || b.created_at || 0) - new Date(a.timestamp || a.created_at || 0))
+            .slice(0, 10);
 
         // Transform records to activities format
         const activities = records.map(record => {
             let icon = 'bi-activity';
-            let text = record.action;
+            let text = esc(record.action);
 
-            // Customize based on action type
             switch (record.action) {
                 case 'login':
-                    icon = 'bi-box-arrow-in';
-                    text = `Usuario ${record.username} inició sesión`;
+                    icon = 'bi-box-arrow-in-right';
+                    text = `Usuario ${esc(record.username)} inició sesión`;
                     break;
                 case 'logout':
                     icon = 'bi-box-arrow-right';
-                    text = `Usuario ${record.username} cerró sesión`;
+                    text = `Usuario ${esc(record.username)} cerró sesión`;
                     break;
                 case 'create_commitment':
                     icon = 'bi-clipboard-check';
@@ -1290,11 +1323,11 @@ async function loadRecentActivities() {
                     break;
                 default:
                     icon = 'bi-activity';
-                    text = record.action;
+                    text = esc(record.action);
             }
 
             // Calculate relative time
-            const recordDate = new Date(record.timestamp);
+            const recordDate = new Date(record.timestamp || record.created_at);
             const now = new Date();
             const diffMs = now - recordDate;
             const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
@@ -1309,11 +1342,7 @@ async function loadRecentActivities() {
                 meta = `Hace ${diffDays} día${diffDays !== 1 ? 's' : ''}`;
             }
 
-            return {
-                icon,
-                text,
-                meta
-            };
+            return { icon, text, meta };
         });
 
         // If no activities, show a message
@@ -1341,7 +1370,6 @@ async function loadRecentActivities() {
 
     } catch (error) {
         console.error('Error loading recent activities:', error);
-        // Show empty state
         activitiesList.innerHTML = `
             <div class="text-center py-4 text-muted">
                 <i class="bi bi-info-circle fs-4"></i>
@@ -1926,6 +1954,7 @@ function applyDashboardRoleVisibility() {
         'a.action-btn[href="usuarios.html"]',
         'a.action-btn[href="grupos.html"]',
         'a.action-btn[href="entidades.html"]',
+        'a.action-btn[href="formularios.html"]',
         'button.action-btn[onclick*="Entidades"]',
         '#iaChatBtn'
     ];
@@ -1964,15 +1993,22 @@ function applyDashboardRoleVisibility() {
         });
     } else if (role === 'cliente') {
         console.log('🚫 Ocultando botones restringidos para rol cliente');
-        // Cliente no debe ver botones administrativos
-        allRoleRestrictedSelectors.forEach(selector => {
+        // Cliente: solo se ocultan Usuarios e IA. Entidades y Grupos quedan visibles.
+        const clienteHideSelectors = [
+            'a.action-btn[href="usuarios.html"]',
+            '#iaChatBtn'
+        ];
+        clienteHideSelectors.forEach(selector => {
             const el = document.querySelector(selector);
-            if (el) {
-                el.style.display = 'none';
-                console.log(`✅ Botón oculto (cliente): ${selector}`);
-            } else {
-                console.warn(`⚠️ No se encontró botón (cliente): ${selector}`);
-            }
+            if (el) el.style.display = 'none';
+        });
+        [
+            'a.action-btn[href="grupos.html"]',
+            'a.action-btn[href="entidades.html"]',
+            'button.action-btn[onclick*="Entidades"]'
+        ].forEach(selector => {
+            const el = document.querySelector(selector);
+            if (el) el.style.display = '';
         });
     } else if (role === 'auditor_senior') {
         console.log(`✅ Auditor Senior - Mostrando Entidades, Grupos y Usuarios`);
