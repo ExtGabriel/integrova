@@ -1884,7 +1884,7 @@ async function initializeDashboardPage() {
         const userName = window.currentUser.name || window.currentUser.full_name || window.currentUser.username || 'Usuario';
         const welcomeElement = document.getElementById('welcomeText');
         if (welcomeElement) {
-            welcomeElement.textContent = `Bienvenido, ${userName}`;
+            welcomeElement.textContent = `Hola, ${userName}`;
             console.log(`✅ dashboard.js: Usuario ${userName} cargado`);
         }
 

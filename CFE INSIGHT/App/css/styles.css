@@ -575,18 +575,18 @@ body {
 }
 
 .modal-btn-primary {
-background: #2563eb;
-color: white;
+    background: #2563eb;
+    color: white;
 }
 
 .modal-btn-primary:hover {
-background: #1d4ed8;
-transform: translateY(-1px);
+    background: #1d4ed8;
+    transform: translateY(-1px);
 }
 
 .modal-btn-secondary {
-background: #e0e0e0;
-color: #333;
+    background: #e0e0e0;
+    color: #333;
     color: #333;
 }
 
@@ -1765,7 +1765,7 @@ body {
     width: 100%;
     max-width: 100%;
     margin: 0;
-    padding: 10px 20px;
+    padding: 10px 20px 230px 10px;
     display: grid;
     grid-template-columns: 1fr 2fr 1fr;
     gap: 12px;
@@ -4442,17 +4442,339 @@ body {
         font-size: 1rem;
     }
 }
+
 /* ========================================
    ROLE VISIBILITY (early, no-flash UX only; backend enforces real security)
    ======================================== */
 html[data-user-role="cliente"] .role-internal-only,
 html[data-user-role="cliente"] [data-role-allow]:not([data-role-allow*="cliente"]) {
-  display: none !important;
+    display: none !important;
 }
+
 html:not([data-user-role="cliente"]) .role-client-only {
-  display: none !important;
+    display: none !important;
 }
+
 /* While role unknown on protected pages, optional overlay class can hide content */
 body.role-pending .role-protected-content {
-  visibility: hidden !important;
+    visibility: hidden !important;
+}
+
+/* ======================= Responsive para teléfonos y tablets ======================= */
+/* Base: nada debe ensancharse más que la pantalla */
+img,
+svg,
+video,
+canvas {
+    max-width: 100%;
+    height: auto;
+}
+
+.table-responsive-auto {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+
+/* ---------- Capa general para el resto de páginas (≤ 768px) ---------- */
+@media (max-width: 768px) {
+
+    /* Tablas: scroll horizontal dentro de la tabla en vez de romper la página */
+    table {
+        display: block;
+        max-width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .main-container {
+        max-width: 100%;
+        box-sizing: border-box;
+        padding-left: 12px;
+        padding-right: 12px;
+        min-width: 0;
+    }
+
+    .main-container>* {
+        min-width: 0;
+    }
+
+    .footer-full {
+        box-sizing: border-box;
+        max-width: 100%;
+    }
+
+    /* Cabeceras que usan header-left / header-center / header-right (sin .header-col) */
+    .header-dashboard:not(:has(.header-col)) {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 8px 12px;
+        padding: 10px 12px;
+    }
+
+    .header-dashboard:not(:has(.header-col))>* {
+        min-width: 0;
+        max-width: 100%;
+        flex: 1 1 auto;
+        flex-wrap: wrap;
+    }
+
+    .header-dashboard:not(:has(.header-col)) .header-actions {
+        flex-wrap: wrap;
+    }
+
+    /* Barras de pestañas: se deslizan con el dedo en vez de salirse de la pantalla */
+    .top-tabs-bar,
+    .tabs,
+    .nav-tabs-bar {
+        display: flex;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        max-width: 100%;
+    }
+
+    .top-tabs-bar>*,
+    .tabs>*,
+    .nav-tabs-bar>* {
+        flex: 0 0 auto;
+        white-space: nowrap;
+    }
+
+    .search-input,
+    .search-input input {
+        max-width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+    }
+
+    /* Ajustes puntuales por página (prefijo "body" para ganarle a los <style> internos) */
+    body .calendar-wrapper {
+        padding: 12px;
+    }
+
+    body .calendar-wrapper>* {
+        min-width: 0;
+    }
+
+    body .container {
+        max-width: 100%;
+        box-sizing: border-box;
+        padding: 12px;
+    }
+
+    body .visor-header-right,
+    body .header-buttons {
+        flex-wrap: wrap;
+    }
+
+    body .contacto-text,
+    body .content-header h2 {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    body .header-center .search-input {
+        width: 100%;
+    }
+
+    body .empty-state .btn,
+    body .chat-input-area {
+        max-width: 100%;
+        box-sizing: border-box;
+        flex-wrap: wrap;
+    }
+}
+
+/* ---------- Tablet y menores (≤ 1024px) ---------- */
+@media (max-width: 1024px) {
+
+    /* Las tarjetas tenían "grid-column: 3" fijo; en 1 columna eso creaba
+       columnas fantasma y aplastaba todo el dashboard */
+    .dashboard-content>*,
+    .content-grid>*,
+    .content-card,
+    .content-card:has(#upcomingDeadlinesList),
+    .calendar-card {
+        grid-column: 1 / -1;
+        min-width: 0;
+    }
+
+    .dashboard-content {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    /* El margin-bottom:-200px de escritorio hacía que las tarjetas se encimaran */
+    .content-card {
+        margin-bottom: 0;
+        height: auto;
+    }
+
+    /* Tablet: widgets en 2 columnas (más específico que el <style> del dashboard) */
+    .dashboard-content .widgets-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-column: 1 / -1;
+    }
+
+    /* Cabecera: título + botones en una fila, buscador debajo */
+    .header-dashboard {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 10px 12px;
+    }
+
+    .header-col-1 {
+        grid-column: 1;
+    }
+
+    .header-col-3 {
+        grid-column: 2;
+        grid-row: 1;
+    }
+
+    .header-col-2 {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        order: 0;
+    }
+
+    .header-col {
+        min-width: 0;
+    }
+
+    .header-dashboard .header-search {
+        max-width: none;
+        width: 100%;
+        margin: 0;
+        min-width: 0;
+    }
+
+    .header-search input {
+        min-width: 0;
+    }
+
+    .header-actions {
+        flex-direction: row;
+        flex-wrap: nowrap;
+        align-items: center;
+    }
+}
+
+/* ---------- Teléfono (≤ 576px) ---------- */
+@media (max-width: 576px) {
+    .header-dashboard {
+        padding: 10px 12px;
+    }
+
+    .welcome-text {
+        font-size: 1rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    /* Mostrar el buscador (antes se ocultaba por completo) */
+    .header-search {
+        display: flex !important;
+    }
+
+    /* Botones de la cabecera más compactos; "Salir" queda solo con el ícono */
+    .header-btn {
+        width: 38px;
+        height: 38px;
+    }
+
+    .header-actions {
+        gap: 6px;
+    }
+
+    .btn-logout {
+        padding: 8px 10px;
+        font-size: 0;
+        gap: 0;
+    }
+
+    .btn-logout i {
+        font-size: 1.1rem;
+    }
+
+    /* Teléfono: widgets en 1 columna */
+    .dashboard-content .widgets-row {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 10px;
+    }
+
+    .widget-value {
+        font-size: 1.5rem;
+    }
+
+    .widget-title {
+        font-size: 0.8rem;
+    }
+
+    .quick-actions {
+        grid-template-columns: 1fr;
+    }
+
+    .card-content {
+        max-height: none;
+    }
+
+    /* Botones táctiles: mínimo ~44px de alto */
+    .action-btn,
+    .btn-save,
+    .btn-cancel {
+        min-height: 44px;
+    }
+
+    .calendar-event-delete,
+    .event-delete-btn {
+        min-width: 40px;
+        min-height: 40px;
+    }
+
+    /* Calendario pequeño: celdas cómodas para el dedo */
+    #dashboardCalendarGrid .calendar-day {
+        min-height: 38px;
+    }
+
+    /* Botón flotante de ayuda más pequeño */
+    .floating-help-btn {
+        width: 48px;
+        height: 48px;
+        bottom: 16px;
+        right: 16px;
+        font-size: 1.2rem;
+    }
+
+    /* Modal de eventos a casi pantalla completa */
+    .calendar-event-modal .modal-content {
+        width: calc(100% - 24px);
+        max-width: none;
+        max-height: 90vh;
+        overflow-y: auto;
+        margin: 0;
+    }
+
+    .event-scope-options {
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    .form-actions {
+        flex-direction: column-reverse;
+    }
+
+    .form-actions .btn-cancel,
+    .form-actions .btn-save {
+        width: 100%;
+    }
+
+    /* Evita el zoom automático de iOS al enfocar un campo */
+    input,
+    select,
+    textarea {
+        font-size: 16px;
+    }
 }
