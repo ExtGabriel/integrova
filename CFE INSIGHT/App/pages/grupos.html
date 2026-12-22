@@ -248,27 +248,27 @@
                 console.log('🔍 Iniciando carga de equipos desde API...');
                 console.log('🔍 Supabase disponible:', typeof window.supabase !== 'undefined');
                 console.log('🔍 API disponible:', typeof window.API !== 'undefined');
-                
+
                 const teamsResponse = await API.Teams.getAll();
                 console.log('🔍 Respuesta de Teams API:', teamsResponse);
                 console.log('🔍 Success:', teamsResponse.success);
                 console.log('🔍 Data:', teamsResponse.data);
                 console.log('🔍 Error:', teamsResponse.error);
-                
+
                 if (teamsResponse.success && teamsResponse.data) {
                     const apiTeams = Array.isArray(teamsResponse.data) ? teamsResponse.data :
                         (teamsResponse.data.data ? teamsResponse.data.data : []);
-                    
+
                     // Load team members for each team
                     const teamMembersResponse = await API.TeamMembers.getAll();
                     const teamMembersData = teamMembersResponse.success ? teamMembersResponse.data || [] : [];
-                    
+
                     groups = apiTeams.map(t => {
                         // team_members: id, team_id, user_id, role_in_team, added_at, added_by
                         const members = teamMembersData
                             .filter(tm => tm.team_id === t.id)
                             .map(tm => tm.user_id);
-                        
+
                         return {
                             id: t.id,
                             name: t.name,
@@ -276,7 +276,7 @@
                             members: members
                         };
                     });
-                    
+
                     console.log('✅ Teams cargados:', groups);
                     console.log('✅ Total equipos:', groups.length);
                 } else {
@@ -511,7 +511,7 @@
             if (document.activeElement) {
                 document.activeElement.blur();
             }
-            
+
             const select = document.getElementById('commitmentSelect');
             select.innerHTML = '<option value="">Seleccionar compromiso...</option>';
             const currentTeamId = editingGroup?.id || null;
@@ -528,7 +528,7 @@
                     select.appendChild(option);
                 }
             });
-            
+
             // Pequeño delay para asegurar que el foco se limpió antes de mostrar el modal
             setTimeout(() => {
                 new bootstrap.Modal(document.getElementById('addCommitmentModal')).show();
@@ -613,7 +613,7 @@
             }
 
             const selectedMembers = [...currentGroupMembers];
-            
+
             console.log('🔄 Sincronizando miembros del equipo:', {
                 teamId,
                 selectedMembers
@@ -623,11 +623,11 @@
             await API.TeamMembers.getAll().then(result => {
                 if (result.success && result.data) {
                     const existingTeamMembers = result.data.filter(tm => tm.team_id === teamId);
-                    
-                    const deleteOperations = existingTeamMembers.map(tm => 
+
+                    const deleteOperations = existingTeamMembers.map(tm =>
                         API.TeamMembers.delete(tm.id)
                     );
-                    
+
                     return Promise.all(deleteOperations);
                 }
             });
@@ -640,7 +640,7 @@
             const addOperations = selectedMembers.map(memberId => {
                 const user = users.find(u => (u.id || u.username || u.email) === memberId);
                 const userId = user ? (user.id || user.username || user.email) : memberId;
-                
+
                 return API.TeamMembers.create({
                     team_id: teamId,
                     user_id: userId,
@@ -684,7 +684,7 @@
 
             try {
                 showLoading(true);
-                
+
                 console.log('🔍 Intentando guardar grupo:', groupData);
                 console.log('🔍 Editando grupo:', editingGroup);
 
@@ -851,7 +851,7 @@
                 checkAccess();
                 await initializeData();
                 renderGroups();
-                
+
                 // Controlar visibilidad del botón de crear grupos
                 const userData = getCurrentSession();
                 if (userData && userData.role) {
