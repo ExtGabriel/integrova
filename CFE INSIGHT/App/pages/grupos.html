@@ -232,6 +232,15 @@
             return null;
         }
 
+        function isClienteSession() {
+            const u = window.currentUser || getCurrentSession() || {};
+            return String(u.role || '').toLowerCase() === 'cliente';
+        }
+        function getMyUserId() {
+            const u = getCurrentSession() || {};
+            return window.currentUser?.id || u.id || null;
+        }
+
         let groups = [];
         let users = [];
         let commitments = [];
@@ -277,12 +286,18 @@
                         };
                     });
 
+                    if (isClienteSession()) {
+                        const myId = getMyUserId();
+                        groups = groups.filter(g => (g.members || []).some(m => String(m) === String(myId)));
+                    }
+
                     console.log('✅ Teams cargados:', groups);
                     console.log('✅ Total equipos:', groups.length);
                 } else {
-                    console.error('❌ Error al cargar equipos:', teamsResponse.error);
-                    showError('Error al cargar equipos: ' + (teamsResponse.error || 'Error desconocido'));
-                    groups = [];
+                    if (!isClienteSession()) {
+                        showError('Error al cargar usuarios: ' + (usersResponse.error || 'Error desconocido'));
+                    }
+                    users = [];
                 }
 
                 // Load users from API
@@ -325,7 +340,7 @@
                 return;
             }
             const role = userData.role;
-            if (role !== 'admin' && role !== 'user' && role !== 'auditor_senior') {
+            if (role !== 'admin' && role !== 'user' && role !== 'auditor_senior' && role !== 'cliente') {
                 alert('Acceso denegado.');
                 window.location.href = 'dashboard.html';
                 return;
@@ -356,12 +371,13 @@
                     <button class="action-btn btn-primary" onclick="viewGroupDetails('${group.id}')">
                         <i class="bi bi-eye"></i> Ver
                     </button>
+                    ${isClienteSession() ? '' : `
                     <button class="action-btn btn-secondary" onclick="editGroup('${group.id}')">
                         <i class="bi bi-pencil"></i> Editar
                     </button>
                     <button class="action-btn btn-danger" onclick="deleteGroup('${group.id}')">
                         <i class="bi bi-trash"></i> Eliminar
-                    </button>
+                    </button>`}
                 </div>
             </div>
         `;
