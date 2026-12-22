@@ -1044,6 +1044,67 @@
             return fallbackUsers;
         }
 
+        // Obtiene usuarios cliente (por rol global o asignados como 'cliente' en entity_users)
+        async function fetchClientUsers() {
+            const response = await API.Users.getAll();
+            const users = (response && response.success && Array.isArray(response.data)) ? response.data : [];
+            const clientIds = new Set();
+
+            try {
+                if (window.getSupabaseClient) {
+                    const supabase = await window.getSupabaseClient();
+                    if (supabase) {
+                        const { data: assignments } = await supabase
+                            .from('entity_users')
+                            .select('user_id')
+                            .eq('role', 'cliente');
+                        if (Array.isArray(assignments)) {
+                            assignments.forEach(a => a?.user_id && clientIds.add(String(a.user_id)));
+                        }
+                    }
+                }
+            } catch (err) {
+                console.warn('No se pudieron consultar asignaciones de cliente:', err);
+            }
+
+            return users.filter(u => {
+                const role = String(u.role || u.user_role || '').toLowerCase().trim();
+                return role === 'cliente' || role === 'client' || clientIds.has(String(u.id));
+            });
+        }
+
+        function populateClientsSelect(select, clients) {
+            if (!select) return;
+            select.innerHTML = '<option value="">Selecciona un cliente...</option>';
+            clients.forEach(user => {
+                const option = document.createElement('option');
+                option.value = user.id;
+                const userName = user.name || user.full_name || user.username || user.email || ('Usuario ' + user.id);
+                option.textContent = userName + (user.email ? ' (' + user.email + ')' : '');
+                select.appendChild(option);
+            });
+            if (clients.length === 0) {
+                const opt = document.createElement('option');
+                opt.value = '';
+                opt.disabled = true;
+                opt.textContent = 'No hay clientes disponibles';
+                select.appendChild(opt);
+            }
+        }
+
+        // Función para cargar el select de clientes en creación
+        async function loadClientsSelect() {
+            const select = document.getElementById('commitmentClient');
+            if (!select) return;
+            try {
+                const clients = await fetchClientUsers();
+                populateClientsSelect(select, clients);
+            } catch (error) {
+                console.warn('No se pudieron cargar clientes:', error);
+                populateClientsSelect(select, []);
+            }
+        }
+
         // Función para cargar select de preparadores
         function loadPreparersSelect() {
             const select = document.getElementById('commitmentPreparer');
@@ -1413,6 +1474,13 @@
                                     </div>
 
                                     <div class="mb-3">
+                                        <label for="commitmentClient" class="form-label">Cliente</label>
+                                        <select class="form-control" id="commitmentClient">
+                                            <option value="">Selecciona un cliente...</option>
+                                        </select>
+                                    </div>
+
+                                    <div class="mb-3">
                                         <label for="commitmentDescription" class="form-label">Descripción</label>
                                         <textarea
                                             class="form-control"
@@ -1548,6 +1616,7 @@
             loadEntitiesForSelect();
             // Cargar usuarios de auditoría para preparador y revisor
             loadAuditUsers();
+            loadClientsSelect();
             // Mostrar modal
             const modal = new bootstrap.Modal(document.getElementById('createCommitmentModal'));
             modal.show();
@@ -1580,6 +1649,7 @@
             const budgetAmountInput = document.getElementById('commitmentBudgetAmount').value;
             const preparerId = document.getElementById('commitmentPreparer').value;
             const reviewerId = document.getElementById('commitmentReviewer').value;
+            const clientId = document.getElementById('commitmentClient')?.value || '';
             
             const reviewYear = parseInt(reviewYearValue, 10);
             if (Number.isNaN(reviewYear) || reviewYear < 2000 || reviewYear > 2100) {
@@ -1646,6 +1716,10 @@
             if (reviewerId) {
                 newCommitment.reviewer = reviewer;
                 newCommitment.reviewer_id = reviewerIsTeam ? null : reviewerId;
+            }
+
+            if (clientId) {
+                newCommitment.assigned_client_ids = [String(clientId)];
             }
 
             // Vincular el compromiso al equipo seleccionado (si aplica)
@@ -1943,6 +2017,13 @@
                                                 <option value="">Selecciona un revisor...</option>
                                             </select>
                                         </div>
+
+                                        <div class="mb-3">
+                                            <label for="editCommitmentClient" class="form-label">Cliente</label>
+                                            <select class="form-control" id="editCommitmentClient">
+                                                <option value="">Selecciona un cliente...</option>
+                                            </select>
+                                        </div>
                                     </form>
                                 </div>
                                 <div class="modal-footer">
@@ -2017,6 +2098,9 @@
                 commitment.preparer_id || findTeamSelectValue(commitment.preparer);
             document.getElementById('editCommitmentReviewer').value =
                 commitment.reviewer_id || findTeamSelectValue(commitment.reviewer);
+            await loadEditClientsSelect();
+            const editClientIds = Array.isArray(commitment.assigned_client_ids) ? commitment.assigned_client_ids : (Array.isArray(commitment.clients) ? commitment.clients : []);
+            document.getElementById('editCommitmentClient').value = editClientIds.length ? String(editClientIds[0]) : (commitment.client_id ? String(commitment.client_id) : '');
 
             // Mostrar modal
             const modal = new bootstrap.Modal(document.getElementById('editCommitmentModal'));
@@ -2091,6 +2175,18 @@
             console.log('📋 Opciones encontradas (editar):', foundCount);
         }
 
+        // Función para cargar el select de clientes en edición
+        async function loadEditClientsSelect() {
+            const select = document.getElementById('editCommitmentClient');
+            if (!select) return;
+            try {
+                const clients = await fetchClientUsers();
+                populateClientsSelect(select, clients);
+            } catch (error) {
+                console.warn('No se pudieron cargar clientes:', error);
+                populateClientsSelect(select, []);
+            }
+        }
         // Función para guardar cambios de compromiso editado
         async function saveEditedCommitment() {
             const form = document.getElementById('editCommitmentForm');
@@ -2118,6 +2214,7 @@
             const budgetAmountInput = document.getElementById('editCommitmentBudgetAmount').value;
             const preparerId = document.getElementById('editCommitmentPreparer').value;
             const reviewerId = document.getElementById('editCommitmentReviewer').value;
+            const clientId = document.getElementById('editCommitmentClient')?.value || '';
             
             const reviewYear = parseInt(reviewYearValue, 10);
             if (Number.isNaN(reviewYear) || reviewYear < 2000 || reviewYear > 2100) {
@@ -2177,6 +2274,8 @@
             updatedCommitment.preparer = preparer || null;
             updatedCommitment.reviewer_id = (reviewerId && !reviewerIsTeam) ? reviewerId : null;
             updatedCommitment.reviewer = reviewer || null;
+
+            updatedCommitment.assigned_client_ids = clientId ? [String(clientId)] : [];
 
             // Vincular el compromiso al equipo seleccionado (si aplica)
             const editAssignedTeamId = preparerIsTeam ? preparerId.slice(5)
@@ -2737,3 +2836,4 @@
 </body>
 
 </html>
+

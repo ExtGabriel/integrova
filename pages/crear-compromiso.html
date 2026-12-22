@@ -182,6 +182,19 @@
                 </div>
             </div>
 
+            <!-- Cliente -->
+            <div class="form-section">
+                <h5 class="section-title">Cliente</h5>
+                <div class="mb-3">
+                    <label for="commitmentClient" class="form-label">Asignar Cliente (Opcional)</label>
+                    <select class="form-control" id="commitmentClient">
+                        <option value="">Sin cliente asignado</option>
+                        <!-- Opciones se cargan dinámicamente -->
+                    </select>
+                    <small class="form-text text-muted">Selecciona el cliente al que se asigna este compromiso.</small>
+                </div>
+            </div>
+
             <!-- Acciones -->
             <div class="form-actions text-center">
                 <button type="button" class="btn btn-primary me-3" onclick="saveNewCommitment()">
@@ -309,6 +322,61 @@
             }
         }
 
+        async function loadClientsForSelect() {
+            const select = document.getElementById('commitmentClient');
+            if (!select) return;
+
+            select.innerHTML = '<option value="">Sin cliente asignado</option>';
+
+            try {
+                const response = await API.Users.getAll();
+                const users = (response && response.success && Array.isArray(response.data)) ? response.data : [];
+
+                const clientIds = new Set();
+                try {
+                    if (window.getSupabaseClient) {
+                        const supabase = await window.getSupabaseClient();
+                        if (supabase) {
+                            const { data: assignments } = await supabase
+                                .from('entity_users')
+                                .select('user_id')
+                                .eq('role', 'cliente');
+                            if (Array.isArray(assignments)) {
+                                assignments.forEach(a => a?.user_id && clientIds.add(String(a.user_id)));
+                            }
+                        }
+                    }
+                } catch (assignErr) {
+                    console.warn('No se pudieron consultar asignaciones de cliente:', assignErr);
+                }
+
+                // Considerar como "cliente" a usuarios con rol cliente/client o asignados como cliente a una entidad.
+                const clients = users.filter(u => {
+                    const role = String(u.role || u.user_role || '').toLowerCase().trim();
+                    return role === 'cliente' || role === 'client' || clientIds.has(String(u.id));
+                });
+
+                clients.forEach(user => {
+                    const option = document.createElement('option');
+                    option.value = user.id;
+                    const label = user.name || user.full_name || user.email || `Usuario ${user.id}`;
+                    option.textContent = label + (user.email ? ` (${user.email})` : '');
+                    select.appendChild(option);
+                });
+
+                if (clients.length === 0) {
+                    const opt = document.createElement('option');
+                    opt.value = '';
+                    opt.disabled = true;
+                    opt.textContent = 'No hay clientes disponibles';
+                    select.appendChild(opt);
+                }
+            } catch (error) {
+                console.warn('No se pudieron cargar clientes:', error);
+                // Mantener la opción por defecto sin bloquear la creación del compromiso.
+            }
+        }
+
         function filterEntities() {
             const searchTerm = document.getElementById('entitySearch').value.toLowerCase().trim();
             const select = document.getElementById('commitmentEntity');
@@ -329,6 +397,7 @@
                 const endDate = document.getElementById('commitmentEndDate').value;
                 const entityId = parseInt(document.getElementById('commitmentEntity').value, 10);
                 const workGroupId = document.getElementById('commitmentWorkGroup').value;
+                const clientId = document.getElementById('commitmentClient').value;
 
                 if (!name || !startDate || !endDate || !entityId) {
                     alert('Por favor completa todos los campos requeridos.');
@@ -351,6 +420,11 @@
 
                 if (workGroupId && workGroupId !== '') {
                     payload.work_group_id = parseInt(workGroupId, 10);
+                }
+
+                if (clientId && clientId !== '') {
+                    // Guardamos como arreglo para compatibilidad con el filtro por cliente en api-client.
+                    payload.assigned_client_ids = [String(clientId)];
                 }
 
                 const apiResp = await API.Commitments.create(payload);
@@ -383,6 +457,7 @@
         document.addEventListener('DOMContentLoaded', function () {
             loadEntitiesForSelect();
             loadWorkGroupsForSelect();
+            loadClientsForSelect();
             setupFormValidation('createCommitmentForm', {
                 commitmentName: { required: true, requiredMessage: 'El nombre del compromiso es obligatorio.' },
                 commitmentStatus: { required: true, requiredMessage: 'El estado es obligatorio.' },
