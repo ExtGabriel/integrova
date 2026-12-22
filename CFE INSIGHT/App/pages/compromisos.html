@@ -32,8 +32,7 @@
         </div>
 
         <div class="header-actions">
-            <button id="createCommitmentBtn" class="header-btn" onclick="createCommitment()"
-                title="Crear Compromiso">
+            <button id="createCommitmentBtn" class="header-btn" onclick="createCommitment()" title="Crear Compromiso">
                 <i class="bi bi-plus-circle"></i>
             </button>
             <button class="header-btn" onclick="window.location.href='dashboard.html'" title="Regresar">
@@ -129,6 +128,33 @@
                 .replace(/>/g, '&gt;')
                 .replace(/"/g, '&quot;')
                 .replace(/'/g, '&#39;');
+        }
+
+        function getAssignedClientNames(commitment) {
+            const ids = new Set();
+            [commitment.assigned_client_ids, commitment.clients, commitment.assigned_clients, commitment.client_ids]
+                .forEach(v => {
+                    let list = v;
+                    if (typeof list === 'string') {
+                        try { list = JSON.parse(list); }
+                        catch (_) { list = list.split(',').map(s => s.trim()).filter(Boolean); }
+                    }
+                    if (list == null) return;
+                    if (!Array.isArray(list)) list = [list];
+                    list.forEach(i => {
+                        const id = (i && typeof i === 'object') ? (i.id || i.user_id || i.client_id) : i;
+                        if (id) ids.add(String(id));
+                    });
+                });
+            if (!ids.size) return 'Sin cliente asignado';
+
+            const me = getCurrentSession() || window.currentUser || {};
+            return [...ids].map(id => {
+                const u = window.allUsers && window.allUsers[id];
+                if (u) return u.full_name || u.name || u.username || u.email || 'Cliente asignado';
+                if (me.id && String(me.id) === id) return me.full_name || me.name || me.username || 'Tú';
+                return 'Cliente asignado';
+            }).join(', ');
         }
 
         function formatDisplayDate(value, fallback = 'No definido') {
@@ -272,7 +298,7 @@
             console.log('🎯 Creando tarjeta para compromiso:', commitment);
             console.log('🏢 Entity ID del compromiso:', commitment.entity_id);
             console.log('📋 Entidades disponibles en allEntities:', allEntities);
-            
+
             const statusClass = `status-${commitment.status}`;
             const statusText = commitment.status ? commitment.status.charAt(0).toUpperCase() + commitment.status.slice(1) : 'Sin estado';
             const title = safeText(commitment.name || commitment.description || 'Compromiso sin nombre');
@@ -295,7 +321,7 @@
 
             // Usar la entidad del objeto commitment si existe, sino buscar en allEntities
             let entityNameRaw = 'Entidad no encontrada';
-            
+
             // Intentar obtener el nombre de la entidad de diferentes formas
             if (commitment.entities && commitment.entities.name) {
                 entityNameRaw = commitment.entities.name;
@@ -303,7 +329,7 @@
                 // Si entity es un string (UUID), buscar en allEntities
                 const entityId = commitment.entity;
                 console.log('🔍 Entity es string, buscando:', entityId);
-                
+
                 if (allEntities[entityId] && allEntities[entityId].name) {
                     entityNameRaw = allEntities[entityId].name;
                 } else {
@@ -315,22 +341,22 @@
                 // Si solo tenemos el ID, buscar en las entidades
                 console.log('🔍 Buscando entidad con ID:', commitment.entity_id);
                 console.log('📋 Entidades disponibles:', allEntities);
-                
+
                 // Convertir allEntities a array para buscar
                 const entitiesArray = Object.values(allEntities);
                 const entity = entitiesArray.find(e => e.id === commitment.entity_id);
-                
+
                 console.log('🎯 Entidad encontrada:', entity);
-                
+
                 if (entity && entity.name) {
                     entityNameRaw = entity.name;
                 } else {
                     entityNameRaw = 'Entidad no encontrada';
                 }
             }
-            
+
             console.log('📝 Nombre de entidad final:', entityNameRaw);
-            
+
             const entityName = safeText(entityNameRaw);
 
             // Obtener información del creador
@@ -397,6 +423,10 @@
                         <div class="detail-row">
                             <span class="detail-label">Revisor</span>
                             <span class="detail-value">${reviewer}</span>
+                        </div>
+                        <div class="detail-row">
+                            <span class="detail-label">Cliente</span>
+                            <span class="detail-value">${safeText(getAssignedClientNames(commitment))}</span>
                         </div>
                         <div class="detail-row">
                             <span class="detail-label">Inicio</span>
@@ -472,7 +502,7 @@
                     workGroupsData = [];
                     return;
                 }
-                
+
                 const response = await API.WorkGroups.getAll();
                 if (response.success) {
                     workGroupsData = Array.isArray(response.data) ? response.data : [];
@@ -591,17 +621,17 @@
         // Función para toggle de detalles del compromiso
         function toggleCommitmentDetails(id, button) {
             console.log('👁️ toggleCommitmentDetails called with ID:', id);
-            
+
             const card = document.querySelector(`[data-id="${id}"]`);
             const details = document.getElementById(`details-${id}`);
-            
+
             if (!card || !details) {
                 console.error('❌ No se encontró la tarjeta o los detalles');
                 return;
             }
-            
+
             const isExpanded = card.classList.contains('expanded');
-            
+
             if (isExpanded) {
                 // Ocultar detalles
                 card.classList.remove('expanded');
@@ -620,7 +650,7 @@
                 button.setAttribute('data-expanded', 'true');
                 button.innerHTML = '<i class="bi bi-eye-slash"></i>';
                 console.log('🔼 Detalles mostrados');
-                
+
                 // Log the action
                 const commitment = allCommitments.find(c => c.id === id);
                 const currentUser = getCurrentSession();
@@ -636,7 +666,7 @@
             console.log('👁️ viewCommitmentDetails called with ID:', id);
             const commitment = allCommitments.find(c => c.id === id);
             console.log('📋 Found commitment:', commitment);
-            
+
             if (!commitment) {
                 alert('No se encontró el compromiso');
                 return;
@@ -655,12 +685,12 @@
             document.getElementById('viewStatus').innerHTML = `<span class="status-badge status-${commitment.status}">${commitment.status}</span>`;
             document.getElementById('viewReviewType').textContent = commitment.review_type || 'No especificado';
             document.getElementById('viewCreator').textContent = commitment.creator_name || 'Desconocido';
-            
+
             // Fechas
             document.getElementById('viewDeadline').textContent = commitment.deadline ? new Date(commitment.deadline).toLocaleDateString('es-ES') : 'No especificada';
             document.getElementById('viewCreatedAt').textContent = commitment.created_at ? new Date(commitment.created_at).toLocaleDateString('es-ES') : 'No disponible';
             document.getElementById('viewUpdatedAt').textContent = commitment.updated_at ? new Date(commitment.updated_at).toLocaleDateString('es-ES') : 'No disponible';
-            
+
             // Fechas de revisión
             const reviewDatesContainer = document.getElementById('viewReviewDates');
             if (commitment.review_dates && commitment.review_dates.length > 0) {
@@ -670,18 +700,19 @@
             } else {
                 reviewDatesContainer.innerHTML = '<span class="text-muted">No hay fechas de revisión</span>';
             }
-            
+
             // Personal asignado
-            document.getElementById('viewPreparer').textContent = commitment.preparer || 'No asignado';
-            document.getElementById('viewReviewer').textContent = commitment.reviewer || 'No asignado';
-            
+            document.getElementById('viewPreparer').textContent = commitment.preparer_name || commitment.preparer || 'No asignado';
+            document.getElementById('viewReviewer').textContent = commitment.reviewer_name || commitment.reviewer || 'No asignado';
+            document.getElementById('viewClient').textContent = getAssignedClientNames(commitment);
+
             // IDs
             document.getElementById('viewCommitmentId').textContent = commitment.id;
             document.getElementById('viewEntityId').textContent = commitment.entity_id || 'No especificado';
-            
+
             // Guardar el ID para la función de editar desde vista
             window.currentViewCommitmentId = id;
-            
+
             // Mostrar el modal
             const modal = new bootstrap.Modal(document.getElementById('viewCommitmentModal'));
             modal.show();
@@ -693,7 +724,7 @@
                 // Cerrar modal de vista
                 const viewModal = bootstrap.Modal.getInstance(document.getElementById('viewCommitmentModal'));
                 viewModal.hide();
-                
+
                 // Abrir modal de edición
                 setTimeout(() => {
                     editCommitment(window.currentViewCommitmentId);
@@ -849,15 +880,15 @@
         // Función para cargar entidades desde la API para el select
         function loadEntitiesForSelect() {
             console.log('🏢 Cargando entidades para select, allEntities:', allEntities);
-            
+
             const select = document.getElementById('commitmentEntity');
             if (!select) {
                 console.error('❌ No se encontró el select commitmentEntity');
                 return;
             }
-            
+
             select.innerHTML = '<option value="">Selecciona una entidad...</option>';
-            
+
             // Usar las entidades cargadas desde la API (allEntities)
             if (Object.keys(allEntities).length > 0) {
                 console.log('✅ Encontradas', Object.keys(allEntities).length, 'entidades');
@@ -890,34 +921,34 @@
         function filterEntities() {
             const searchTerm = document.getElementById('entitySearch').value.toLowerCase().trim();
             const select = document.getElementById('commitmentEntity');
-            
+
             console.log('🔍 Buscando entidades:', searchTerm);
-            
+
             // Guardar el valor seleccionado actual
             const currentValue = select.value;
-            
+
             // Guardar todas las opciones originales si no están guardadas
             if (!select._originalOptions) {
                 select._originalOptions = Array.from(select.options);
             }
-            
+
             // Limpiar el select
             select.innerHTML = '';
-            
+
             // Agregar siempre el placeholder
             const placeholder = document.createElement('option');
             placeholder.value = '';
             placeholder.textContent = 'Selecciona una entidad...';
             select.appendChild(placeholder);
-            
+
             // Filtrar y agregar opciones que coinciden
             let foundCount = 0;
             select._originalOptions.forEach(option => {
                 if (option.value === '') return; // Skip placeholder
-                
+
                 const text = option.textContent.toLowerCase();
                 const shouldShow = !searchTerm || text.includes(searchTerm);
-                
+
                 if (shouldShow) {
                     const newOption = option.cloneNode(true);
                     select.appendChild(newOption);
@@ -925,12 +956,12 @@
                     console.log('✅ Mostrando:', option.textContent);
                 }
             });
-            
+
             // Restaurar el valor seleccionado si aún existe
             if (currentValue) {
                 select.value = currentValue;
             }
-            
+
             console.log('📋 Opciones encontradas:', foundCount);
         }
 
@@ -942,20 +973,20 @@
             }
 
             select.innerHTML = '<option value="">Selecciona un equipo...</option>';
-            
-           
+
+
             const specificTeams = [
                 { id: 1, name: 'Equipo de trabajo Maria Esther Rosales' },
                 { id: 2, name: 'Equipo de trabajo Gabriela Azurdia' }
             ];
-            
+
             specificTeams.forEach(team => {
                 const option = document.createElement('option');
                 option.value = team.id;
                 option.textContent = team.name;
                 select.appendChild(option);
             });
-            
+
             // Si hay datos de la API, también agregarlos
             if (Array.isArray(workGroupsData) && workGroupsData.length > 0) {
                 workGroupsData.forEach(group => {
@@ -976,7 +1007,7 @@
             const { populateCreateSelects = true } = options;
             try {
                 console.log('🔍 Cargando usuarios con roles de auditoría...');
-                
+
                 // Obtener usuarios desde la API
                 const response = await API.Users.getAll();
                 if (!response.success || !response.data) {
@@ -989,10 +1020,10 @@
 
                 // Filtrar usuarios por roles de auditoría (ampliado para incluir más usuarios)
                 const auditRoles = ['auditor', 'auditor_senior', 'socio', 'admin', 'user'];
-                const auditUsers = users.filter(user => 
+                const auditUsers = users.filter(user =>
                     auditRoles.includes(user.role?.toLowerCase())
                 );
-                
+
                 // Si no hay usuarios con roles específicos, mostrar todos los usuarios
                 if (auditUsers.length === 0) {
                     console.log('⚠️ No se encontraron usuarios con roles de auditoría, mostrando todos los usuarios');
@@ -1025,7 +1056,7 @@
         async function loadAuditUsersFallback(options = {}) {
             const { populateCreateSelects = true } = options;
             console.log('🔄 Usando datos de ejemplo para usuarios de auditoría');
-            
+
             const fallbackUsers = [
                 { id: 'user1', name: 'Maria Esther Rosales', role: 'auditor_senior', email: 'maria.rosales@cfe.com' },
                 { id: 'user2', name: 'Gabriela Azurdia', role: 'auditor', email: 'gabriela.azurdia@cfe.com' },
@@ -1118,7 +1149,7 @@
 
             const users = window.auditUsersData || [];
             console.log('👥 Usuarios disponibles:', users.length);
-            
+
             users.forEach(user => {
                 const option = document.createElement('option');
                 option.value = user.id;
@@ -1146,7 +1177,7 @@
 
             const users = window.auditUsersData || [];
             console.log('👥 Usuarios disponibles:', users.length);
-            
+
             users.forEach(user => {
                 const option = document.createElement('option');
                 option.value = user.id;
@@ -1174,7 +1205,7 @@
 
             const users = window.auditUsersData || [];
             console.log('👥 Usuarios disponibles:', users.length);
-            
+
             users.forEach(user => {
                 const option = document.createElement('option');
                 option.value = user.id;
@@ -1202,7 +1233,7 @@
 
             const users = window.auditUsersData || [];
             console.log('👥 Usuarios disponibles:', users.length);
-            
+
             users.forEach(user => {
                 const option = document.createElement('option');
                 option.value = user.id;
@@ -1217,7 +1248,7 @@
             appendTeamOptions(select);
         }
 
-        
+
         // Función para obtener nombre de usuario por ID
         function getUserNameById(userId) {
             const users = window.auditUsersData || [];
@@ -1650,7 +1681,7 @@
             const preparerId = document.getElementById('commitmentPreparer').value;
             const reviewerId = document.getElementById('commitmentReviewer').value;
             const clientId = document.getElementById('commitmentClient')?.value || '';
-            
+
             const reviewYear = parseInt(reviewYearValue, 10);
             if (Number.isNaN(reviewYear) || reviewYear < 2000 || reviewYear > 2100) {
                 alert('Ingresa un año de revisión válido entre 2000 y 2100.');
@@ -1810,10 +1841,10 @@
         async function editCommitment(id) {
             console.log('editCommitment called with ID:', id);
             console.log('allCommitments:', allCommitments);
-            
+
             const commitment = allCommitments.find(c => c.id === id);
             console.log('Found commitment:', commitment);
-            
+
             if (!commitment) {
                 console.error('Compromiso no encontrado con ID:', id);
                 alert('Compromiso no encontrado');
@@ -2062,10 +2093,10 @@
 
             // Cargar entidades para el select
             loadEntitiesForEditSelect();
-            
+
             // Cargar usuarios para preparador y revisor
             await loadAuditUsers({ populateCreateSelects: false });
-            
+
             // Cargar selects específicos de edición
             loadEditPreparersSelect();
             loadEditReviewersSelect();
@@ -2082,14 +2113,13 @@
                 const entityInfo = allEntities[rawEntityId] || commitment.entities || {};
                 const option = document.createElement('option');
                 option.value = normalizedEntityId;
-                option.textContent = `${
-                    entityInfo.name || entityInfo.entity_name || 'Entidad desconocida'
-                } (${entityInfo.id || entityInfo.code || normalizedEntityId})`;
+                option.textContent = `${entityInfo.name || entityInfo.entity_name || 'Entidad desconocida'
+                    } (${entityInfo.id || entityInfo.code || normalizedEntityId})`;
                 entitySelect.appendChild(option);
             }
 
             entitySelect.value = normalizedEntityId;
-            
+
             // Llenar campos opcionales (pueden ser undefined o null)
             document.getElementById('editCommitmentBudgetHours').value = commitment.budget_hours || '';
             document.getElementById('editCommitmentBudgetAmount').value = commitment.budget_amount || '';
@@ -2131,34 +2161,34 @@
         function filterEditEntities() {
             const searchTerm = document.getElementById('editEntitySearch').value.toLowerCase().trim();
             const select = document.getElementById('editCommitmentEntity');
-            
+
             console.log('🔍 Buscando entidades (editar):', searchTerm);
-            
+
             // Guardar el valor seleccionado actual
             const currentValue = select.value;
-            
+
             // Guardar todas las opciones originales si no están guardadas
             if (!select._originalOptions) {
                 select._originalOptions = Array.from(select.options);
             }
-            
+
             // Limpiar el select
             select.innerHTML = '';
-            
+
             // Agregar siempre el placeholder
             const placeholder = document.createElement('option');
             placeholder.value = '';
             placeholder.textContent = 'Selecciona una entidad...';
             select.appendChild(placeholder);
-            
+
             // Filtrar y agregar opciones que coinciden
             let foundCount = 0;
             select._originalOptions.forEach(option => {
                 if (option.value === '') return; // Skip placeholder
-                
+
                 const text = option.textContent.toLowerCase();
                 const shouldShow = !searchTerm || text.includes(searchTerm);
-                
+
                 if (shouldShow) {
                     const newOption = option.cloneNode(true);
                     select.appendChild(newOption);
@@ -2166,12 +2196,12 @@
                     console.log('✅ Mostrando (editar):', option.textContent);
                 }
             });
-            
+
             // Restaurar el valor seleccionado si aún existe
             if (currentValue) {
                 select.value = currentValue;
             }
-            
+
             console.log('📋 Opciones encontradas (editar):', foundCount);
         }
 
@@ -2215,7 +2245,7 @@
             const preparerId = document.getElementById('editCommitmentPreparer').value;
             const reviewerId = document.getElementById('editCommitmentReviewer').value;
             const clientId = document.getElementById('editCommitmentClient')?.value || '';
-            
+
             const reviewYear = parseInt(reviewYearValue, 10);
             if (Number.isNaN(reviewYear) || reviewYear < 2000 || reviewYear > 2100) {
                 alert('Ingresa un año de revisión válido entre 2000 y 2100.');
@@ -2291,7 +2321,7 @@
                     body: JSON.stringify(updatedCommitment)
                 });
                 const result = await response.json();
-                
+
                 if (!response.ok || !result.success) {
                     throw new Error(result.error || `Error HTTP ${response.status}`);
                 }
@@ -2352,10 +2382,10 @@
         async function deleteCommitment(id) {
             console.log('deleteCommitment called with ID:', id);
             console.log('allCommitments:', allCommitments);
-            
+
             const commitment = allCommitments.find(c => c.id === id);
             console.log('Found commitment for deletion:', commitment);
-            
+
             if (!commitment) {
                 console.error('Compromiso no encontrado con ID:', id);
                 alert('Compromiso no encontrado');
@@ -2416,17 +2446,17 @@
                         'Content-Type': 'application/json',
                     }
                 });
-                
+
                 console.log('📡 Response status:', response.status);
                 console.log('📡 Response headers:', response.headers);
-                
+
                 const result = await response.json();
                 console.log('📋 Response body:', result);
-                
+
                 if (!response.ok || !result.success) {
                     const errorMessage = result.error || `Error HTTP ${response.status}`;
                     console.error('❌ Error del servidor:', errorMessage);
-                    
+
                     // Si es 404, podría ser que ya se eliminó (timing issue)
                     if (response.status === 404) {
                         console.warn('⚠️ Posible timing issue - el compromiso podría haber sido eliminado');
@@ -2434,7 +2464,7 @@
                         window.location.reload();
                         return;
                     }
-                    
+
                     throw new Error(errorMessage);
                 }
 
@@ -2497,7 +2527,7 @@
         // Actualizar contenedor de fechas según tipo de revisión
         function updateReviewDatesContainer(modalType) {
             const reviewType = document.getElementById(modalType === 'create' ? 'commitmentReviewType' : 'editCommitmentReviewType').value;
-            
+
             // Ocultar todos los contenedores
             const containers = [
                 'singleDateContainer', 'doubleDateContainer', 'multipleDateContainer',
@@ -2507,17 +2537,17 @@
                 const element = document.getElementById(id);
                 if (element) element.style.display = 'none';
             });
-            
+
             // Ocultar mensajes de no selección
             const messages = ['noSelectionMessage', 'editNoSelectionMessage'];
             messages.forEach(id => {
                 const element = document.getElementById(id);
                 if (element) element.style.display = 'none';
             });
-            
+
             // Mostrar contenedor según tipo de revisión
             if (modalType === 'create') {
-                switch(reviewType) {
+                switch (reviewType) {
                     case 'Única revisión':
                         document.getElementById('singleDateContainer').style.display = 'block';
                         break;
@@ -2532,7 +2562,7 @@
                         break;
                 }
             } else {
-                switch(reviewType) {
+                switch (reviewType) {
                     case 'Única revisión':
                         document.getElementById('editSingleDateContainer').style.display = 'block';
                         break;
@@ -2553,7 +2583,7 @@
         function addPreliminaryDate() {
             const container = document.getElementById('preliminaryDatesList');
             const dateCount = container.querySelectorAll('.preliminary-date').length + 1;
-            
+
             const newDateGroup = document.createElement('div');
             newDateGroup.className = 'input-group mb-2';
             newDateGroup.innerHTML = `
@@ -2562,7 +2592,7 @@
                     <i class="bi bi-dash"></i>
                 </button>
             `;
-            
+
             container.appendChild(newDateGroup);
         }
 
@@ -2570,7 +2600,7 @@
         function addEditPreliminaryDate() {
             const container = document.getElementById('editPreliminaryDatesList');
             const dateCount = container.querySelectorAll('.edit-preliminary-date').length + 1;
-            
+
             const newDateGroup = document.createElement('div');
             newDateGroup.className = 'input-group mb-2';
             newDateGroup.innerHTML = `
@@ -2579,7 +2609,7 @@
                     <i class="bi bi-dash"></i>
                 </button>
             `;
-            
+
             container.appendChild(newDateGroup);
         }
 
@@ -2587,7 +2617,7 @@
         function addDoublePreliminaryDate() {
             const container = document.getElementById('doublePreliminaryDatesList');
             const dateCount = container.querySelectorAll('.double-preliminary-date').length + 1;
-            
+
             const newDateGroup = document.createElement('div');
             newDateGroup.className = 'input-group mb-2';
             newDateGroup.innerHTML = `
@@ -2596,7 +2626,7 @@
                     <i class="bi bi-dash"></i>
                 </button>
             `;
-            
+
             container.appendChild(newDateGroup);
         }
 
@@ -2604,7 +2634,7 @@
         function addEditDoublePreliminaryDate() {
             const container = document.getElementById('editDoublePreliminaryDatesList');
             const dateCount = container.querySelectorAll('.edit-double-preliminary-date').length + 1;
-            
+
             const newDateGroup = document.createElement('div');
             newDateGroup.className = 'input-group mb-2';
             newDateGroup.innerHTML = `
@@ -2613,7 +2643,7 @@
                     <i class="bi bi-dash"></i>
                 </button>
             `;
-            
+
             container.appendChild(newDateGroup);
         }
 
@@ -2621,7 +2651,7 @@
         function addSingleDate() {
             const container = document.getElementById('singleDatesList');
             const dateCount = container.querySelectorAll('.single-date').length + 1;
-            
+
             const newDateGroup = document.createElement('div');
             newDateGroup.className = 'input-group mb-2';
             newDateGroup.innerHTML = `
@@ -2630,7 +2660,7 @@
                     <i class="bi bi-dash"></i>
                 </button>
             `;
-            
+
             container.appendChild(newDateGroup);
         }
 
@@ -2638,7 +2668,7 @@
         function addEditSingleDate() {
             const container = document.getElementById('editSingleDatesList');
             const dateCount = container.querySelectorAll('.edit-single-date').length + 1;
-            
+
             const newDateGroup = document.createElement('div');
             newDateGroup.className = 'input-group mb-2';
             newDateGroup.innerHTML = `
@@ -2647,7 +2677,7 @@
                     <i class="bi bi-dash"></i>
                 </button>
             `;
-            
+
             container.appendChild(newDateGroup);
         }
 
@@ -2660,26 +2690,26 @@
         // Obtener fechas de revisión para guardar
         function getReviewDates(modalType) {
             const reviewType = document.getElementById(modalType === 'create' ? 'commitmentReviewType' : 'editCommitmentReviewType').value;
-            
-            switch(reviewType) {
+
+            switch (reviewType) {
                 case 'Única revisión':
                     const singleDates = Array.from(document.querySelectorAll(modalType === 'create' ? '.single-date' : '.edit-single-date'))
                         .map(input => input.value)
                         .filter(date => date);
                     return singleDates;
-                    
+
                 case 'Preliminar y final':
                     const doublePreliminaryDates = Array.from(document.querySelectorAll(modalType === 'create' ? '.double-preliminary-date' : '.edit-double-preliminary-date'))
                         .map(input => input.value)
                         .filter(date => date);
                     return doublePreliminaryDates;
-                    
+
                 case 'Preliminares y final':
                     const preliminaryDates = Array.from(document.querySelectorAll(modalType === 'create' ? '.preliminary-date' : '.edit-preliminary-date'))
                         .map(input => input.value)
                         .filter(date => date);
                     return preliminaryDates;
-                    
+
                 default:
                     return [];
             }
@@ -2688,16 +2718,16 @@
         // Cargar fechas de revisión al editar
         function loadReviewDates(modalType, dates) {
             if (!dates || !Array.isArray(dates)) return;
-            
+
             const reviewType = document.getElementById(modalType === 'create' ? 'commitmentReviewType' : 'editCommitmentReviewType').value;
-            
-            switch(reviewType) {
+
+            switch (reviewType) {
                 case 'Única revisión':
                     if (dates.length > 0) {
                         // Cargar todas las fechas como múltiples
                         const container = document.getElementById(modalType === 'create' ? 'singleDatesList' : 'editSingleDatesList');
                         container.innerHTML = '';
-                        
+
                         dates.forEach((date, index) => {
                             const dateGroup = document.createElement('div');
                             dateGroup.className = 'input-group mb-2';
@@ -2709,13 +2739,13 @@
                         });
                     }
                     break;
-                    
+
                 case 'Preliminar y final':
                     if (dates.length > 0) {
                         // Cargar todas las fechas como múltiples
                         const container = document.getElementById(modalType === 'create' ? 'doublePreliminaryDatesList' : 'editDoublePreliminaryDatesList');
                         container.innerHTML = '';
-                        
+
                         dates.forEach((date, index) => {
                             const dateGroup = document.createElement('div');
                             dateGroup.className = 'input-group mb-2';
@@ -2727,13 +2757,13 @@
                         });
                     }
                     break;
-                    
+
                 case 'Preliminares y final':
                     if (dates.length > 0) {
                         // Cargar todas las fechas como preliminares
                         const container = document.getElementById(modalType === 'create' ? 'preliminaryDatesList' : 'editPreliminaryDatesList');
                         container.innerHTML = '';
-                        
+
                         dates.forEach((date, index) => {
                             const dateGroup = document.createElement('div');
                             dateGroup.className = 'input-group mb-2';
@@ -2784,56 +2814,60 @@
     <script src="../js/api-client.js"></script>
 
     <!-- Modal de Visualización de Compromiso -->
-<div class="modal fade" id="viewCommitmentModal" tabindex="-1" aria-labelledby="viewCommitmentModalLabel" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-dialog-centered">
-        <div class="modal-content">
-            <div class="modal-header bg-info text-white">
-                <h5 class="modal-title" id="viewCommitmentModalLabel">Detalles del Compromiso</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-            </div>
-            <div class="modal-body">
-                <div class="row">
-                    <div class="col-md-6">
-                        <h6 class="text-muted">Información General</h6>
-                        <p><strong>Descripción:</strong> <span id="viewDescription"></span></p>
-                        <p><strong>Entidad:</strong> <span id="viewEntity"></span></p>
-                        <p><strong>Estado:</strong> <span id="viewStatus"></span></p>
-                        <p><strong>Tipo de Revisión:</strong> <span id="viewReviewType"></span></p>
-                        <p><strong>Creador:</strong> <span id="viewCreator"></span></p>
+    <div class="modal fade" id="viewCommitmentModal" tabindex="-1" aria-labelledby="viewCommitmentModalLabel"
+        aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header bg-info text-white">
+                    <h5 class="modal-title" id="viewCommitmentModalLabel">Detalles del Compromiso</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"
+                        aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row">
+                        <div class="col-md-6">
+                            <h6 class="text-muted">Información General</h6>
+                            <p><strong>Descripción:</strong> <span id="viewDescription"></span></p>
+                            <p><strong>Entidad:</strong> <span id="viewEntity"></span></p>
+                            <p><strong>Estado:</strong> <span id="viewStatus"></span></p>
+                            <p><strong>Tipo de Revisión:</strong> <span id="viewReviewType"></span></p>
+                            <p><strong>Creador:</strong> <span id="viewCreator"></span></p>
+                        </div>
+                        <div class="col-md-6">
+                            <h6 class="text-muted">Fechas y Plazos</h6>
+                            <p><strong>Fecha Límite:</strong> <span id="viewDeadline"></span></p>
+                            <p><strong>Fecha de Creación:</strong> <span id="viewCreatedAt"></span></p>
+                            <p><strong>Última Actualización:</strong> <span id="viewUpdatedAt"></span></p>
+                            <h6 class="text-muted mt-3">Fechas de Revisión</h6>
+                            <div id="viewReviewDates"></div>
+                        </div>
                     </div>
-                    <div class="col-md-6">
-                        <h6 class="text-muted">Fechas y Plazos</h6>
-                        <p><strong>Fecha Límite:</strong> <span id="viewDeadline"></span></p>
-                        <p><strong>Fecha de Creación:</strong> <span id="viewCreatedAt"></span></p>
-                        <p><strong>Última Actualización:</strong> <span id="viewUpdatedAt"></span></p>
-                        <h6 class="text-muted mt-3">Fechas de Revisión</h6>
-                        <div id="viewReviewDates"></div>
+                    <div class="row mt-3">
+                        <div class="col-md-6">
+                            <h6 class="text-muted">Personal Asignado</h6>
+                            <p><strong>Preparador:</strong> <span id="viewPreparer"></span></p>
+                            <p><strong>Revisor:</strong> <span id="viewReviewer"></span></p>
+                            <p><strong>Cliente:</strong> <span id="viewClient"></span></p>
+                        </div>
+                        <div class="col-md-6">
+                            <h6 class="text-muted">Información Adicional</h6>
+                            <p><strong>ID del Compromiso:</strong> <span id="viewCommitmentId"
+                                    class="text-muted small"></span></p>
+                            <p><strong>ID de Entidad:</strong> <span id="viewEntityId" class="text-muted small"></span>
+                            </p>
+                        </div>
                     </div>
                 </div>
-                <div class="row mt-3">
-                    <div class="col-md-6">
-                        <h6 class="text-muted">Personal Asignado</h6>
-                        <p><strong>Preparador:</strong> <span id="viewPreparer"></span></p>
-                        <p><strong>Revisor:</strong> <span id="viewReviewer"></span></p>
-                    </div>
-                    <div class="col-md-6">
-                        <h6 class="text-muted">Información Adicional</h6>
-                        <p><strong>ID del Compromiso:</strong> <span id="viewCommitmentId" class="text-muted small"></span></p>
-                        <p><strong>ID de Entidad:</strong> <span id="viewEntityId" class="text-muted small"></span></p>
-                    </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
+                    <button type="button" class="btn btn-warning" onclick="editFromView()">Editar</button>
                 </div>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
-                <button type="button" class="btn btn-warning" onclick="editFromView()">Editar</button>
             </div>
         </div>
     </div>
-</div>
 
-<!-- 7. Auth Guard -->
-<script src="../js/auth-guard.js"></script>
+    <!-- 7. Auth Guard -->
+    <script src="../js/auth-guard.js"></script>
 </body>
 
 </html>
-

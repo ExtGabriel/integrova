@@ -757,11 +757,27 @@
 
                 if (result.success) {
                     console.log('✅ Compromiso guardado exitosamente:', result.data);
+
+                    // Verificar que el cliente quedó guardado
+                    if (clientId) {
+                        const saved = Array.isArray(result.data?.assigned_client_ids)
+                            ? result.data.assigned_client_ids.map(String) : [];
+                        if (!saved.includes(String(clientId))) {
+                            alert('El compromiso se creó, pero el cliente NO quedó asignado. Revisa la columna assigned_client_ids en la tabla commitments.');
+                            window.location.href = 'compromisos.html';
+                            return;
+                        }
+                    }
+
                     alert('✓ Compromiso creado exitosamente.');
                     window.location.href = 'compromisos.html';
                 } else {
                     console.error('❌ Error al guardar compromiso:', result.error);
-                    alert(`Error al guardar compromiso: ${result.error}`);
+                    if (/assigned_client_ids/i.test(result.error || '')) {
+                        alert('No se pudo guardar: la tabla commitments no tiene la columna assigned_client_ids. Ejecuta el SQL de migración en Supabase.');
+                    } else {
+                        alert(`Error al guardar compromiso: ${result.error}`);
+                    }
                 }
 
             } catch (err) {
