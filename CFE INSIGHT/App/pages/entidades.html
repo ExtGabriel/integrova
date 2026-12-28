@@ -805,26 +805,6 @@
         </div>
     </div>
 
-    <!-- Modal de Éxito -->
-    <div class="modal fade" id="successModal" tabindex="-1" aria-labelledby="successModalLabel" aria-hidden="true">
-        <div class="modal-dialog modal-dialog-centered">
-            <div class="modal-content">
-                <div class="modal-header bg-primary text-white">
-                    <h5 class="modal-title" id="successModalLabel">Operación Exitosa</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"
-                        aria-label="Close"></button>
-                </div>
-                <div class="modal-body text-center">
-                    <i class="bi bi-check-circle-fill text-primary" style="font-size: 3rem;"></i>
-                    <p id="successMessage" class="mt-3">La operación se realizó correctamente.</p>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-primary" data-bs-dismiss="modal">Aceptar</button>
-                </div>
-            </div>
-        </div>
-    </div>
-
     <!-- Modal de Confirmación de Eliminación -->
     <div class="modal fade" id="deleteEntityModal" tabindex="-1" aria-labelledby="deleteEntityModalLabel"
         aria-hidden="true">
@@ -1603,13 +1583,13 @@
             const parentId = null;
 
             if (!nit) {
-                alert('Error: El campo "NIT" es obligatorio.');
+                notify.warning(' El campo "NIT" es obligatorio.');
                 return;
             }
 
             // Validar formato de teléfono si está presente
             if (phone && !validatePhone(phone)) {
-                alert('Error: El formato del teléfono no es válido.');
+                notify.warning(' El formato del teléfono no es válido.');
                 return;
             }
 
@@ -1618,7 +1598,7 @@
 
             // Validar que entity_id (commercial) no esté vacío
             if (!commercial || commercial.trim() === '') {
-                alert('Error: El campo "ID Comercial" es obligatorio.');
+                notify.warning(' El campo "ID Comercial" es obligatorio.');
                 return;
             }
 
@@ -1692,20 +1672,14 @@
                     filterEntities();
 
                     // Mostrar mensaje de éxito
-                    setTimeout(() => {
-                        document.getElementById('successMessage').textContent = 'Entidad creada exitosamente.';
-                        const successModal = new bootstrap.Modal(document.getElementById('successModal'));
-                        successModal.show();
-                    }, 100);
+                    notify.success(MSG.entity.created);
                 } else {
                     console.error('❌ Error creating entity:', response);
-                    const errorMsg = response?.error?.message || response?.error || 'Error desconocido';
-                    alert('Error al crear la entidad: ' + errorMsg);
+                    notify.error(response?.error, { prefix: MSG.entity.createFailed });
                 }
             } catch (error) {
                 console.error('❌ Exception creating entity:', error);
-                console.error('Stack trace:', error.stack);
-                alert('Error al crear la entidad: ' + error.message + '\n\nRevisa la consola para más detalles.');
+                notify.error(error, { prefix: MSG.entity.createFailed });
             } finally {
                 API.showLoading(false);
             }
@@ -1723,7 +1697,7 @@
             const entityId = entityIdInput ? entityIdInput.value?.trim() : '';
 
             if (!entityId) {
-                alert('Error: No se pudo identificar la entidad a modificar. Por favor, intenta nuevamente desde la lista.');
+                notify.warning('No se pudo identificar la entidad a modificar. Por favor, intenta nuevamente desde la lista.');
                 return;
             }
 
@@ -1748,19 +1722,19 @@
 
             // Validar que al menos un campo de contacto esté lleno
             if (!email && !phone) {
-                alert('Error: Debe proporcionar al menos un correo electrónico o un teléfono.');
+                notify.warning(' Debe proporcionar al menos un correo electrónico o un teléfono.');
                 return;
             }
 
             // Validar formato de email si está presente
             if (email && !validateEmail(email)) {
-                alert('Error: El formato del correo electrónico no es válido.');
+                notify.warning(' El formato del correo electrónico no es válido.');
                 return;
             }
 
             // Validar formato de teléfono si está presente
             if (phone && !validatePhone(phone)) {
-                alert('Error: El formato del teléfono no es válido.');
+                notify.warning(' El formato del teléfono no es válido.');
                 return;
             }
 
@@ -1772,7 +1746,7 @@
 
             // Validar que entity_id (commercial) no esté vacío
             if (!commercial || commercial.trim() === '') {
-                alert('Error: El campo "ID Comercial" es obligatorio.');
+                notify.warning(' El campo "ID Comercial" es obligatorio.');
                 return;
             }
 
@@ -1837,21 +1811,14 @@
                     renderEntities();
                     filterEntities();
 
-                    // Mostrar mensaje de éxito
-                    setTimeout(() => {
-                        document.getElementById('successMessage').textContent = 'Entidad modificada exitosamente.';
-                        const successModal = new bootstrap.Modal(document.getElementById('successModal'));
-                        successModal.show();
-                    }, 100);
+                    notify.success(MSG.entity.updated);
                 } else {
                     console.error('❌ Error updating entity:', response);
-                    const errorMsg = response?.error?.message || response?.error || 'Error desconocido';
-                    alert('Error al modificar la entidad: ' + errorMsg);
+                    notify.error(response?.error, { prefix: MSG.entity.updateFailed });
                 }
             } catch (error) {
                 console.error('❌ Exception updating entity:', error);
-                console.error('Stack trace:', error.stack);
-                alert('Error al modificar la entidad: ' + error.message + '\n\nRevisa la consola para más detalles.');
+                notify.error(error, { prefix: MSG.entity.updateFailed });
             } finally {
                 API.showLoading(false);
             }
@@ -1861,14 +1828,14 @@
         async function confirmDeleteEntity() {
             const entityId = window.entityToDelete;
             if (!entityId) {
-                alert('Error: No se pudo identificar la entidad a eliminar.');
+                notify.warning('No se pudo identificar la entidad a eliminar.');
                 return;
             }
 
             // Buscar la entidad por su ID real
             const entityData = Object.values(entitiesData).find(entity => entity.id === entityId);
             if (!entityData) {
-                alert('Error: No se pudo identificar la entidad a eliminar.');
+                notify.warning('No se pudo identificar la entidad a eliminar.');
                 return;
             }
 
@@ -1881,7 +1848,7 @@
                 );
 
                 if (hasChildren) {
-                    alert('Error: No se puede eliminar esta Empresa Padre porque tiene subsidiarias asociadas.\n\n' +
+                    notify.warning('No se puede eliminar esta Empresa Padre porque tiene subsidiarias asociadas.\n\n' +
                         'Por favor, primero reasigne o elimine las empresas subsidiarias antes de continuar.');
 
                     // Cerrar modal
@@ -1908,22 +1875,15 @@
                     const modal = bootstrap.Modal.getInstance(document.getElementById('deleteEntityModal'));
                     if (modal) modal.hide();
 
-                    // Mostrar mensaje de éxito en modal
-                    document.getElementById('successMessage').textContent = 'Entidad eliminada exitosamente.';
-                    const successModal = new bootstrap.Modal(document.getElementById('successModal'));
-                    successModal.show();
+                    notify.success(MSG.entity.deleted);
 
-                    // Recargar entidades después de cerrar el modal de éxito
-                    document.getElementById('successModal').addEventListener('hidden.bs.modal', function () {
-                        loadEntitiesFromAPI().then(() => {
-                            renderEntities();
-                            filterEntities();
-                        });
-                    }, { once: true });
+                    // Recargar la lista de entidades
+                    await loadEntitiesFromAPI();
+                    renderEntities();
+                    filterEntities();
                 } else {
-                    const errorMsg = response?.error?.message || response?.error || 'Error desconocido al eliminar la entidad';
-                    console.error('Error deleting entity:', errorMsg);
-                    alert('Error al eliminar la entidad: ' + errorMsg + '\n\nPosibles causas:\n- La entidad tiene compromisos asociados\n- No tienes permisos suficientes\n- Problema de conexión con la base de datos');
+                    console.error('Error deleting entity:', response?.error);
+                    notify.error(response?.error, { prefix: MSG.entity.deleteFailed });
 
                     // Cerrar modal de confirmación
                     const modal = bootstrap.Modal.getInstance(document.getElementById('deleteEntityModal'));
@@ -1931,8 +1891,7 @@
                 }
             } catch (error) {
                 console.error('Error deleting entity:', error);
-                const errorDetails = error.message || JSON.stringify(error);
-                alert('Error al eliminar la entidad: ' + errorDetails + '\n\nPor favor, revisa la consola del navegador para más detalles.');
+                notify.error(error, { prefix: MSG.entity.deleteFailed });
 
                 // Cerrar modal de confirmación
                 const modal = bootstrap.Modal.getInstance(document.getElementById('deleteEntityModal'));

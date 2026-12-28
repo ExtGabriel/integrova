@@ -712,19 +712,19 @@
                 const reviewType = document.getElementById('commitmentReviewType').value;
 
                 if (!name || !startDate || !endDate || !entityRawValue || !reviewYearValue || !currency || !projectType || !reviewType) {
-                    alert('Por favor completa todos los campos requeridos.');
+                    notify.warning('Completa todos los campos obligatorios.');
                     return;
                 }
 
                 const reviewYear = parseInt(reviewYearValue, 10);
 
                 if (Number.isNaN(reviewYear) || reviewYear < 2000 || reviewYear > 2100) {
-                    alert('Ingresa un año de revisión válido entre 2000 y 2100.');
+                    notify.warning('Ingresa un año de revisión válido entre 2000 y 2100.');
                     return;
                 }
 
                 if (new Date(startDate) >= new Date(endDate)) {
-                    alert('La fecha de inicio debe ser anterior a la fecha de fin.');
+                    notify.warning('La fecha de inicio debe ser anterior a la fecha de fin.');
                     return;
                 }
 
@@ -758,31 +758,26 @@
                 if (result.success) {
                     console.log('✅ Compromiso guardado exitosamente:', result.data);
 
-                    // Verificar que el cliente quedó guardado
+                    let clientWarning = false;
                     if (clientId) {
                         const saved = Array.isArray(result.data?.assigned_client_ids)
                             ? result.data.assigned_client_ids.map(String) : [];
-                        if (!saved.includes(String(clientId))) {
-                            alert('El compromiso se creó, pero el cliente NO quedó asignado. Revisa la columna assigned_client_ids en la tabla commitments.');
-                            window.location.href = 'compromisos.html';
-                            return;
-                        }
+                        clientWarning = !saved.includes(String(clientId));
                     }
 
-                    alert('✓ Compromiso creado exitosamente.');
+                    notify.flash(clientWarning ? 'warning' : 'success',
+                        clientWarning
+                            ? 'El compromiso se creó, pero el cliente no quedó asignado. Edita el compromiso para asignarlo.'
+                            : MSG.commitment.created);
                     window.location.href = 'compromisos.html';
                 } else {
                     console.error('❌ Error al guardar compromiso:', result.error);
-                    if (/assigned_client_ids/i.test(result.error || '')) {
-                        alert('No se pudo guardar: la tabla commitments no tiene la columna assigned_client_ids. Ejecuta el SQL de migración en Supabase.');
-                    } else {
-                        alert(`Error al guardar compromiso: ${result.error}`);
-                    }
+                    notify.error(result.error, { prefix: MSG.commitment.createFailed });
                 }
 
             } catch (err) {
                 console.error('Error al guardar compromiso:', err);
-                alert(`Error: ${err.message}`);
+                notify.error(err, { prefix: MSG.commitment.createFailed });
             }
         }
 

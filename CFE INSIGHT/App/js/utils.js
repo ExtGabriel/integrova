@@ -105,30 +105,6 @@ window.hideLoading = function () {
     window.showLoading(false);
 };
 
-// Stub global: showError - mostrar error al usuario
-window.showError = window.showError || function (message, duration = 5000) {
-    try {
-        console.error('❌ Error:', message);
-        // Fallback a showError si existe
-        if (typeof showError === 'function' && arguments.callee !== showError) {
-            return showError(message, duration);
-        }
-        // Si no, mostrar en consola y retornar
-        return;
-    } catch (err) {
-        console.error('Error in showError stub:', err);
-    }
-};
-
-// Stub global: showSuccess - mostrar éxito al usuario
-window.showSuccess = window.showSuccess || function (message, duration = 3000) {
-    try {
-        console.log('✓ Success:', message);
-    } catch (err) {
-        console.error('Error in showSuccess stub:', err);
-    }
-};
-
 // Utility functions for input validation and sanitization
 
 // Validate email using regex
@@ -648,168 +624,6 @@ function showLoading(show = true) {
     }
 }
 
-// Show error message to user
-function showError(message, duration = 5000) {
-    // Remove existing error if present
-    const existingError = document.getElementById('globalErrorToast');
-    if (existingError) {
-        existingError.remove();
-    }
-
-    const errorToast = document.createElement('div');
-    errorToast.id = 'globalErrorToast';
-    errorToast.style.cssText = `
-        position: fixed;
-        top: 20px;
-        right: 20px;
-        background: #f44336;
-        color: white;
-        padding: 16px 24px;
-        border-radius: 8px;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-        z-index: 10000;
-        max-width: 400px;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-        animation: slideInRight 0.3s ease-out;
-    `;
-
-    errorToast.innerHTML = `
-        <div style="display: flex; align-items: center; gap: 12px;">
-            <i class="bi bi-exclamation-circle" style="font-size: 24px;"></i>
-            <div>
-                <strong style="display: block; margin-bottom: 4px;">Error</strong>
-                <span>${sanitizeInput(message)}</span>
-            </div>
-            <button onclick="this.parentElement.parentElement.remove()" style="
-                background: none;
-                border: none;
-                color: white;
-                font-size: 20px;
-                cursor: pointer;
-                margin-left: auto;
-                padding: 0;
-                width: 24px;
-                height: 24px;
-            ">×</button>
-        </div>
-    `;
-
-    const style = document.createElement('style');
-    style.textContent = `
-        @keyframes slideInRight {
-            from {
-                transform: translateX(100%);
-                opacity: 0;
-            }
-            to {
-                transform: translateX(0);
-                opacity: 1;
-            }
-        }
-    `;
-    document.head.appendChild(style);
-
-    document.body.appendChild(errorToast);
-
-    if (duration > 0) {
-        setTimeout(() => {
-            errorToast.style.animation = 'slideInRight 0.3s ease-out reverse';
-            setTimeout(() => errorToast.remove(), 300);
-        }, duration);
-    }
-}
-
-// Show success message to user
-function showSuccess(message, duration = 3000) {
-    const successToast = document.createElement('div');
-    successToast.style.cssText = `
-        position: fixed;
-        top: 20px;
-        right: 20px;
-        background: #4CAF50;
-        color: white;
-        padding: 16px 24px;
-        border-radius: 8px;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-        z-index: 10000;
-        max-width: 400px;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-        animation: slideInRight 0.3s ease-out;
-    `;
-
-    successToast.innerHTML = `
-        <div style="display: flex; align-items: center; gap: 12px;">
-            <i class="bi bi-check-circle" style="font-size: 24px;"></i>
-            <span>${sanitizeInput(message)}</span>
-            <button onclick="this.parentElement.parentElement.remove()" style="
-                background: none;
-                border: none;
-                color: white;
-                font-size: 20px;
-                cursor: pointer;
-                margin-left: auto;
-                padding: 0;
-                width: 24px;
-                height: 24px;
-            ">×</button>
-        </div>
-    `;
-
-    document.body.appendChild(successToast);
-
-    if (duration > 0) {
-        setTimeout(() => {
-            successToast.style.animation = 'slideInRight 0.3s ease-out reverse';
-            setTimeout(() => successToast.remove(), 300);
-        }, duration);
-    }
-}
-
-function showWarning(message, duration = 5000) {
-    const warningToast = document.createElement('div');
-    warningToast.style.cssText = `
-        position: fixed;
-        top: 20px;
-        right: 20px;
-        background: #ff9800;
-        color: white;
-        padding: 16px 24px;
-        border-radius: 8px;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-        z-index: 10000;
-        max-width: 400px;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-        animation: slideInRight 0.3s ease-out;
-    `;
-
-    warningToast.innerHTML = `
-        <div style="display: flex; align-items: center; gap: 12px;">
-            <i class="bi bi-exclamation-triangle" style="font-size: 24px;"></i>
-            <span>${sanitizeInput(message)}</span>
-            <button onclick="this.parentElement.parentElement.remove()" style="
-                background: none;
-                border: none;
-                color: white;
-                font-size: 20px;
-                cursor: pointer;
-                margin-left: auto;
-                padding: 0;
-                width: 24px;
-                height: 24px;
-            ">×</button>
-        </div>
-    `;
-
-    document.body.appendChild(warningToast);
-
-    if (duration > 0) {
-        setTimeout(() => {
-            warningToast.style.animation = 'slideInRight 0.3s ease-out reverse';
-            setTimeout(() => warningToast.remove(), 300);
-        }, duration);
-    }
-}
-
 // Retry logic for failed API calls
 async function retryAPICall(apiFunction, retries = 3, delay = 1000) {
     for (let i = 0; i < retries; i++) {
@@ -1021,3 +835,178 @@ function createPasswordCell(password, isVisible) {
 
     return '*'.repeat(8);
 }
+
+// ===== Notificaciones y mensajes unificados =====
+(function () {
+    const TYPES = {
+        success: { color: '#2e7d32', icon: 'bi-check-circle-fill', title: 'Listo', duration: 3500 },
+        error: { color: '#c62828', icon: 'bi-x-octagon-fill', title: 'Error', duration: 8000 },
+        warning: { color: '#ef6c00', icon: 'bi-exclamation-triangle-fill', title: 'Revisa los datos', duration: 6000 },
+        info: { color: '#1565c0', icon: 'bi-info-circle-fill', title: 'Información', duration: 4000 }
+    };
+
+    function getContainer() {
+        let box = document.getElementById('toastContainer');
+        if (!box) {
+            box = document.createElement('div');
+            box.id = 'toastContainer';
+            box.setAttribute('aria-live', 'polite');
+            box.style.cssText = 'position:fixed;top:20px;right:20px;z-index:100000;display:flex;flex-direction:column;gap:10px;max-width:min(420px,calc(100vw - 40px));pointer-events:none;';
+            document.body.appendChild(box);
+            const style = document.createElement('style');
+            style.textContent = '@keyframes toastIn{from{transform:translateX(30px);opacity:0}to{transform:none;opacity:1}}';
+            document.head.appendChild(style);
+        }
+        return box;
+    }
+
+    function notify(type, message, options = {}) {
+        const cfg = TYPES[type] || TYPES.info;
+        const text = String(message ?? '').trim();
+        if (!text || !document.body) return null;
+        const box = getContainer();
+        const key = type + '|' + text;
+        [...box.children].forEach(t => { if (t.dataset.key === key) t.remove(); });
+
+        const toast = document.createElement('div');
+        toast.dataset.key = key;
+        toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
+        toast.style.cssText = `pointer-events:auto;background:${cfg.color};color:#fff;padding:14px 16px;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,.3);display:flex;gap:12px;align-items:flex-start;animation:toastIn .25s ease-out;`;
+
+        const icon = document.createElement('i');
+        icon.className = `bi ${cfg.icon}`;
+        icon.style.fontSize = '22px';
+
+        const body = document.createElement('div');
+        body.style.flex = '1';
+        const title = document.createElement('strong');
+        title.style.display = 'block';
+        title.textContent = options.title || cfg.title;
+        const span = document.createElement('span');
+        span.style.whiteSpace = 'pre-line';
+        span.textContent = text; // textContent: sin riesgo de XSS ni doble escape
+        body.append(title, span);
+
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.setAttribute('aria-label', 'Cerrar');
+        close.textContent = '×';
+        close.style.cssText = 'background:none;border:none;color:#fff;font-size:20px;line-height:1;cursor:pointer;padding:0;';
+        close.addEventListener('click', () => toast.remove());
+
+        toast.append(icon, body, close);
+        box.appendChild(toast);
+
+        const duration = options.duration ?? cfg.duration;
+        if (duration > 0) setTimeout(() => toast.remove(), duration);
+        return toast;
+    }
+
+    // Convierte errores técnicos (Supabase/PostgREST/red) en mensajes claros
+    const TECHNICAL = /column|relation|schema|violates|syntax|PGRST|postgres|supabase|constraint|undefined|is not a function|cannot read/i;
+    function getFriendlyError(err, fallback) {
+        const base = fallback || 'Ocurrió un error inesperado. Intenta de nuevo.';
+        const msg = String(typeof err === 'string' ? err
+            : (err?.message || err?.error?.message || (typeof err?.error === 'string' ? err.error : '')) || '');
+        const code = String(err?.code || err?.error?.code || '');
+        if (!msg && !code) return base;
+        console.error('🔎 Detalle técnico del error:', err);
+
+        if (/failed to fetch|networkerror|load failed|network request failed/i.test(msg) || navigator.onLine === false)
+            return 'No hay conexión con el servidor. Revisa tu internet e intenta de nuevo.';
+        if (/timeout|timed out/i.test(msg)) return 'El servidor tardó demasiado en responder. Intenta de nuevo.';
+        if (/jwt expired|invalid jwt|usuario no autenticado|not authenticated/i.test(msg))
+            return 'Tu sesión expiró. Inicia sesión de nuevo.';
+        if (code === '42501' || /row-level security|permission denied/i.test(msg))
+            return 'No tienes permiso para realizar esta acción.';
+        if (code === '23505' || /duplicate key|already exists/i.test(msg))
+            return 'Ya existe un registro con esos datos.';
+        if (code === '23503' || /foreign key/i.test(msg))
+            return /update or delete/i.test(msg)
+                ? 'No se puede eliminar porque hay información que depende de este registro (por ejemplo, compromisos asociados).'
+                : 'Uno de los datos relacionados no existe o ya fue eliminado.';
+        if (code === '23502' || /null value in column/i.test(msg)) {
+            const col = /column "([^"]+)"/.exec(msg)?.[1];
+            return col ? `Falta completar un campo obligatorio (${col}).` : 'Faltan campos obligatorios.';
+        }
+        if (code === '22P02' || /invalid input syntax/i.test(msg)) return 'Hay un dato con formato inválido.';
+        if (code === 'PGRST116') return 'No se encontró el registro. Puede haber sido eliminado.';
+        if (code === 'PGRST204' || code === '42703' || /could not find the .* column/i.test(msg))
+            return 'La base de datos no está actualizada para esta función. Contacta al administrador.';
+        return TECHNICAL.test(msg) ? base : msg; // los mensajes propios de la app ya vienen en español
+    }
+
+    const api = {
+        success: (m, o) => notify('success', m, o),
+        warning: (m, o) => notify('warning', m, o),
+        info: (m, o) => notify('info', m, o),
+        // errOrMsg: texto u objeto de error. o.prefix = qué acción falló.
+        error: (errOrMsg, o = {}) => {
+            const reason = getFriendlyError(errOrMsg, o.fallback);
+            return notify('error', o.prefix ? `${o.prefix}: ${reason}` : reason, o);
+        },
+        // Para mensajes antes de redirigir o recargar la página
+        flash: (type, message) => {
+            try { sessionStorage.setItem('flashToast', JSON.stringify({ type, message })); } catch (_) { }
+        }
+    };
+    window.notify = api;
+    window.getFriendlyError = getFriendlyError;
+
+    // Compatibilidad con el código existente
+    window.showSuccess = (m, d) => api.success(m, { duration: d });
+    window.showError = (m, d) => api.error(m, { duration: d });
+    window.showWarning = (m, d) => api.warning(m, { duration: d });
+    window.showInfo = (m, d) => api.info(m, { duration: d });
+
+    // Catálogo único de textos
+    window.MSG = {
+        commitment: {
+            created: 'Compromiso creado correctamente.', updated: 'Compromiso actualizado correctamente.',
+            deleted: 'Compromiso eliminado correctamente.', notFound: 'No se encontró el compromiso.',
+            createFailed: 'No se pudo crear el compromiso', updateFailed: 'No se pudieron guardar los cambios del compromiso',
+            deleteFailed: 'No se pudo eliminar el compromiso'
+        },
+        entity: {
+            created: 'Entidad creada correctamente.', updated: 'Entidad modificada correctamente.',
+            deleted: 'Entidad eliminada correctamente.',
+            createFailed: 'No se pudo crear la entidad', updateFailed: 'No se pudo modificar la entidad',
+            deleteFailed: 'No se pudo eliminar la entidad'
+        },
+        user: {
+            created: 'Usuario creado correctamente.', updated: 'Usuario actualizado correctamente.',
+            deleted: 'Usuario eliminado correctamente.',
+            createFailed: 'No se pudo crear el usuario', updateFailed: 'No se pudo actualizar el usuario',
+            deleteFailed: 'No se pudo eliminar el usuario'
+        },
+        group: {
+            created: 'Grupo creado correctamente.', updated: 'Grupo actualizado correctamente.',
+            deleted: 'Grupo eliminado correctamente.',
+            createFailed: 'No se pudo crear el grupo', updateFailed: 'No se pudo actualizar el grupo',
+            deleteFailed: 'No se pudo eliminar el grupo'
+        }
+    };
+
+    // Errores no capturados: aviso genérico (máx. uno cada 5 s). Desactivable con window.NOTIFY_GLOBAL_ERRORS = false
+    let lastGlobal = 0;
+    window.addEventListener('unhandledrejection', (e) => {
+        if (e.reason?.name === 'AbortError') return;
+        console.error('Promesa sin manejar:', e.reason);
+        if (window.NOTIFY_GLOBAL_ERRORS === false) return;
+        const now = Date.now();
+        if (now - lastGlobal < 5000) return;
+        lastGlobal = now;
+        api.error(e.reason);
+    });
+
+    // Mostrar el mensaje guardado con notify.flash() tras redirigir o recargar
+    document.addEventListener('DOMContentLoaded', () => {
+        try {
+            const raw = sessionStorage.getItem('flashToast');
+            if (!raw) return;
+            sessionStorage.removeItem('flashToast');
+            const { type, message } = JSON.parse(raw);
+            notify(type, message);
+        } catch (_) { }
+    });
+})();

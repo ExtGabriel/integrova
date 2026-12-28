@@ -668,7 +668,7 @@
             console.log('📋 Found commitment:', commitment);
 
             if (!commitment) {
-                alert('No se encontró el compromiso');
+                notify.warning(MSG.commitment.notFound);
                 return;
             }
 
@@ -1530,25 +1530,6 @@
                     </div>
                 </div>
 
-                <!-- Modal de Éxito -->
-                <div class="modal fade" id="successModal" tabindex="-1" aria-labelledby="successModalLabel" aria-hidden="true">
-                    <div class="modal-dialog modal-dialog-centered">
-                        <div class="modal-content">
-                            <div class="modal-header bg-success text-white">
-                                <h5 class="modal-title" id="successModalLabel">Operación Exitosa</h5>
-                                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-                            </div>
-                            <div class="modal-body text-center">
-                                <i class="bi bi-check-circle-fill text-success" style="font-size: 3rem;"></i>
-                                <p id="successMessage" class="mt-3">La operación se realizó correctamente.</p>
-                            </div>
-                            <div class="modal-footer">
-                                <button type="button" class="btn btn-success" data-bs-dismiss="modal">Aceptar</button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
                 <!-- Modal de Edición -->
                 <div class="modal fade" id="editCommitmentModal" tabindex="-1" aria-labelledby="editCommitmentModalLabel" aria-hidden="true">
                     <div class="modal-dialog modal-xl" style="max-width: 95vw;">
@@ -1684,7 +1665,7 @@
 
             const reviewYear = parseInt(reviewYearValue, 10);
             if (Number.isNaN(reviewYear) || reviewYear < 2000 || reviewYear > 2100) {
-                alert('Ingresa un año de revisión válido entre 2000 y 2100.');
+                notify.warning('Ingresa un año de revisión válido entre 2000 y 2100.');
                 return;
             }
 
@@ -1703,7 +1684,7 @@
 
             // Validación adicional: fecha fin > fecha inicio
             if (new Date(endDate) <= new Date(startDate)) {
-                alert('La fecha de fin debe ser posterior a la fecha de inicio.');
+                notify.warning('La fecha de fin debe ser posterior a la fecha de inicio.');
                 return;
             }
 
@@ -1820,20 +1801,12 @@
                 modal.hide();
 
                 // Mostrar mensaje de éxito
-                document.getElementById('successMessage').textContent = 'Compromiso creado exitosamente.';
-                const successModal = new bootstrap.Modal(document.getElementById('successModal'));
-                successModal.show();
-
-                // Recargar lista después de cerrar modal de éxito (sin redirigir)
-                document.getElementById('successModal').addEventListener('hidden.bs.modal', function () {
-                    initializeData().then(filteredCommitments => {
-                        loadCommitments(filteredCommitments);
-                    });
-                }, { once: true });
+                notify.success(MSG.commitment.created);
+                initializeData().then(filteredCommitments => loadCommitments(filteredCommitments));
             } catch (error) {
                 console.error(' Error saving commitment:', error);
                 console.error(' Datos que se intentaron guardar:', newCommitment);
-                alert('Error al guardar el compromiso: ' + (error.message || 'Intente nuevamente.'));
+                notify.error(error, { prefix: MSG.commitment.createFailed });
             }
         }
 
@@ -1847,7 +1820,7 @@
 
             if (!commitment) {
                 console.error('Compromiso no encontrado con ID:', id);
-                alert('Compromiso no encontrado');
+                notify.warning(MSG.commitment.notFound);
                 return;
             }
 
@@ -2248,7 +2221,7 @@
 
             const reviewYear = parseInt(reviewYearValue, 10);
             if (Number.isNaN(reviewYear) || reviewYear < 2000 || reviewYear > 2100) {
-                alert('Ingresa un año de revisión válido entre 2000 y 2100.');
+                notify.warning('Ingresa un año de revisión válido entre 2000 y 2100.');
                 return;
             }
 
@@ -2267,7 +2240,7 @@
 
             // Validación adicional: fecha fin > fecha inicio
             if (new Date(endDate) <= new Date(startDate)) {
-                alert('La fecha de fin debe ser posterior a la fecha de inicio.');
+                notify.warning('La fecha de fin debe ser posterior a la fecha de inicio.');
                 return;
             }
 
@@ -2349,32 +2322,11 @@
                     editModal.hide();
                 }
 
-                // Mostrar mensaje de éxito
-                const successMessageEl = document.getElementById('successMessage');
-                if (successMessageEl) {
-                    successMessageEl.textContent = 'Compromiso actualizado exitosamente.';
-                }
-
-                const successModalEl = document.getElementById('successModal');
-                if (successModalEl) {
-                    const successModal = new bootstrap.Modal(successModalEl);
-                    successModal.show();
-
-                    // Recargar lista después de cerrar modal de éxito
-                    successModalEl.addEventListener('hidden.bs.modal', function () {
-                        initializeData().then(filteredCommitments => {
-                            loadCommitments(filteredCommitments);
-                        });
-                    }, { once: true });
-                } else {
-                    // Si no existe el modal, recargar directamente
-                    initializeData().then(filteredCommitments => {
-                        loadCommitments(filteredCommitments);
-                    });
-                }
+                notify.success(MSG.commitment.updated);
+                initializeData().then(filteredCommitments => loadCommitments(filteredCommitments));
             } catch (error) {
                 console.error('Error saving edited commitment:', error);
-                alert('Error al guardar los cambios: ' + (error.message || 'Intente nuevamente.'));
+                notify.error(error, { prefix: MSG.commitment.updateFailed });
             }
         }
 
@@ -2388,7 +2340,7 @@
 
             if (!commitment) {
                 console.error('Compromiso no encontrado con ID:', id);
-                alert('Compromiso no encontrado');
+                notify.warning(MSG.commitment.notFound);
                 return;
             }
 
@@ -2465,7 +2417,7 @@
                         return;
                     }
 
-                    throw new Error(errorMessage);
+                    notify.error(error, { prefix: MSG.commitment.deleteFailed });
                 }
 
                 // Log de acción (no bloquear si falla)
@@ -2498,7 +2450,7 @@
                 window.location.reload();
             } catch (error) {
                 console.error('Error deleting commitment:', error);
-                alert('Error al eliminar el compromiso: ' + (error.message || 'Intente nuevamente.'));
+                notify.warning('Error al eliminar el compromiso: ' + (error.message || 'Intente nuevamente.'));
             }
         }
 
