@@ -1996,6 +1996,7 @@ function applyDashboardRoleVisibility() {
         // Cliente: solo se ocultan Usuarios e IA. Entidades y Grupos quedan visibles.
         const clienteHideSelectors = [
             'a.action-btn[href="usuarios.html"]',
+            'a.action-btn[href="formularios.html"]',
             '#iaChatBtn'
         ];
         clienteHideSelectors.forEach(selector => {
@@ -2009,6 +2010,10 @@ function applyDashboardRoleVisibility() {
         ].forEach(selector => {
             const el = document.querySelector(selector);
             if (el) el.style.display = '';
+        });
+        // Respaldo por JS: si el CSS no alcanzó a aplicarse, ocultar todo lo interno
+        document.querySelectorAll('.role-internal-only').forEach(el => {
+            el.style.display = 'none';
         });
     } else if (role === 'auditor_senior') {
         console.log(`✅ Auditor Senior - Mostrando Entidades, Grupos y Usuarios`);

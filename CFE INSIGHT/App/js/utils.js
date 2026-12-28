@@ -160,8 +160,12 @@ function getCurrentSession() {
 function setSessionWithExpiry(userData) {
     sessionStorage.setItem('userUI', JSON.stringify(userData));
     window.appSession = userData;
+    const roleAttr = String(userData?.role || userData?.rol || '').trim().toLowerCase().replace(/\s+/g, '_');
+    if (roleAttr) {
+        document.documentElement.setAttribute('data-user-role', roleAttr);
+        window.__userUIRole = roleAttr;
+    }
 }
-
 // Validate strong password (min 8 chars, uppercase, lowercase, number, special char)
 function validateStrongPassword(password) {
     if (!password || password.length < 8) {

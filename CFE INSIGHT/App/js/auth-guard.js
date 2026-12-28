@@ -80,13 +80,13 @@ if (!window.currentUserReady) {
             if (userUIStr) {
                 return JSON.parse(userUIStr);
             }
-            
+
             // Fallback a window.currentUser (que es donde auth-guard lo almacena)
             if (window.currentUser) {
                 console.log('👤 getUserUI: Usando window.currentUser como fallback');
                 return window.currentUser;
             }
-            
+
             return null;
         } catch (error) {
             console.warn('⚠️ Error al obtener userUI:', error.message);
@@ -249,6 +249,16 @@ if (!window.currentUserReady) {
 
                         // ✅ PASO CRÍTICO: Asignar ANTES de resolver
                         window.currentUser = result.data;
+
+                        // Marcar el rol en <html> en cuanto se conoce, sin esperar a recargar la página
+                        try {
+                            const roleAttr = String(result.data.role || '').trim().toLowerCase().replace(/\s+/g, '_');
+                            if (roleAttr) {
+                                document.documentElement.setAttribute('data-user-role', roleAttr);
+                                window.__userUIRole = roleAttr;
+                            }
+                        } catch (_) { }
+
                         console.log(`✅ window.currentUser asignado: ${result.data.name} (${result.data.role})`);
 
                         // Persistir en sessionStorage para otras páginas (formularios, etc.)
