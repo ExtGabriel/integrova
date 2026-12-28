@@ -2034,7 +2034,8 @@
 
                 console.log(`🗑️ Eliminando usuario ${userId}...`);
                 console.log('🔍 Debug - Usuario actual:', window.currentUser);
-                console.log('🔍 Debug - Client auth:', client.auth.session());
+                const { data: sessionData } = await client.auth.getSession();
+                console.log('🔍 Debug - Sesión Supabase:', sessionData?.session ? 'activa' : 'sin sesión');
 
                 // Paso 1: Verificar que el usuario existe antes de eliminar
                 const { data: existingUser, error: checkError } = await client
@@ -2088,6 +2089,13 @@
                         details: dbError.details,
                         hint: dbError.hint
                     });
+
+                    if (dbError.code === '23503') {
+                        return {
+                            success: false,
+                            error: 'No se puede eliminar el usuario porque tiene información asociada (notificaciones, compromisos u otros registros).'
+                        };
+                    }
 
                     // Si es error de permisos, sugerir solución
                     if (dbError.message?.includes('permission') || dbError.code === 'PGRST301') {
