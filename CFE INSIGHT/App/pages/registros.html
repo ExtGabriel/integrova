@@ -206,7 +206,7 @@
                 document.body.classList.add('dark-theme');
                 document.querySelector('.theme-toggle i').className = 'bi bi-sun';
             }
-            
+
             // Inicializar Flatpickr para los campos de fecha
             flatpickr("#dateFilter", {
                 locale: "es",
@@ -216,7 +216,7 @@
                 position: "below",
                 disableMobile: "true"
             });
-            
+
             flatpickr("#dateFrom", {
                 locale: "es",
                 dateFormat: "d/m/Y",
@@ -225,7 +225,7 @@
                 position: "below",
                 disableMobile: "true"
             });
-            
+
             flatpickr("#dateTo", {
                 locale: "es",
                 dateFormat: "d/m/Y",
@@ -526,22 +526,9 @@
                     // Ordenar por timestamp descendente (más recientes primero)
                     records.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
                 } else {
-                    console.warn('No se pudieron cargar registros desde API, usando localStorage como fallback');
-                    // Fallback a localStorage si API falla
-                    const storedRecords = getSecureItem(RECORDS_KEY);
-                    if (storedRecords) {
-                        allRecords = storedRecords;
-                        records = [...allRecords];
-                        records.forEach(record => {
-                            if (!record.id) {
-                                record.id = (Date.now() + Math.random()).toString();
-                            }
-                        });
-                        records.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-                    } else {
-                        records = [];
-                        allRecords = [];
-                    }
+                    console.warn('No se pudieron cargar registros desde la API');
+                    records = [];
+                    allRecords = [];
                 }
 
                 renderRecords();

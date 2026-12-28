@@ -71,7 +71,7 @@
     function normalizeRoleName(role) { return String(role || '').trim().toLowerCase(); }
     function isClientRole(role) { return CLIENT_ROLE_NAMES.includes(normalizeRoleName(role)); }
     async function getCurrentUserContext() {
-        try { if (window.currentUserReady && typeof window.currentUserReady.then === 'function') await window.currentUserReady; } catch (_) {}
+        try { if (window.currentUserReady && typeof window.currentUserReady.then === 'function') await window.currentUserReady; } catch (_) { }
         const user = window.currentUser || window.currentUserProfile || null;
         const id = user?.id || user?.user_id || null;
         const role = normalizeRoleName(user?.role || user?.user_role || '');
@@ -98,7 +98,7 @@
         const candidates = [record.clients, record.assigned_client_ids, record.assigned_clients, record.client_ids, record.clientes, record.assignedClientIds, record.assignedClients];
         const ids = new Set();
         candidates.forEach(c => parseIdCollection(c).forEach(id => ids.add(String(id))));
-        ['client_id','cliente_id','assigned_client_id'].forEach(k => { const v = record[k]; if (v != null && String(v).trim()) ids.add(String(v).trim()); });
+        ['client_id', 'cliente_id', 'assigned_client_id'].forEach(k => { const v = record[k]; if (v != null && String(v).trim()) ids.add(String(v).trim()); });
         return [...ids];
     }
     function isRecordAssignedToClient(record, userId) {
@@ -111,7 +111,7 @@
         try {
             const { data, error } = await client.from('entity_users').select('entity_id').eq('user_id', userId).eq('role', 'cliente');
             if (!error && Array.isArray(data)) data.forEach(r => { if (r && r.entity_id != null) ids.add(String(r.entity_id)); });
-        } catch (_) {}
+        } catch (_) { }
         return ids;
     }
     async function fetchCommitmentsForClientFilter(client) {
@@ -125,7 +125,7 @@
     }
     function collectCommitmentEntityRefs(commitments) {
         const refs = new Set();
-        (commitments || []).forEach(c => { if (!c) return; [c.entity_id,c.entity,c.entityId,c.entity_uuid,c.entity_ref].forEach(v => { if (v != null && String(v).trim()) refs.add(String(v).trim()); }); });
+        (commitments || []).forEach(c => { if (!c) return;[c.entity_id, c.entity, c.entityId, c.entity_uuid, c.entity_ref].forEach(v => { if (v != null && String(v).trim()) refs.add(String(v).trim()); }); });
         return refs;
     }
     function entityMatchesRefs(entity, refs) {
@@ -304,7 +304,7 @@
                 username: window.currentUser?.username,
                 email: window.currentUser?.email
             };
-            
+
             console.log('🔄 Registrando logout para:', currentUserInfo.username);
 
             // Registrar logout usando la información guardada
@@ -316,7 +316,7 @@
                         logout_time: new Date().toISOString(),
                         session_duration: currentSession ? 'active' : 'expired'
                     });
-                    
+
                     if (result.success) {
                         console.log('✅ Logout registrado para:', currentUserInfo.username);
                     } else {
@@ -405,7 +405,7 @@
 
             // Obtener usuario actual (con fallback para logout)
             let currentUser = window.currentUser;
-            
+
             // Si no hay usuario actual, intentar desde sessionStorage (para logout)
             if (!currentUser && details.email) {
                 currentUser = {
@@ -415,7 +415,7 @@
                 };
                 console.log('🔄 Usando fallback de usuario desde details para auditoría');
             }
-            
+
             if (!currentUser) {
                 console.warn('⚠️ No hay usuario actual para registrar auditoría');
                 return { success: false, error: 'No hay usuario actual' };
@@ -504,7 +504,7 @@
             }
 
             currentSession = data.session;
-            
+
             // Registrar login exitoso
             await logAuditEvent('login', {
                 email: email,
@@ -581,7 +581,7 @@
             'is_group', 'relationship_type', 'parent_id', 'parentId',
             'metadata', 'responsible', 'created_by',
             'nit', 'organization_type', 'project_type', 'business_name',
-            'auditors', 'clients'
+            'auditors', 'clients', 'partners'
         ];
         simpleFields.forEach(field => {
             if (Object.prototype.hasOwnProperty.call(raw, field)) {
@@ -1853,7 +1853,7 @@
                     if (response.ok) {
                         const result = await response.json();
                         console.log(`✅ Backend /api/users: ${result.data.length} usuarios`);
-                        
+
                         // Limpiar caché local para asegurar datos frescos
                         try {
                             sessionStorage.removeItem('usersCache');
@@ -1861,7 +1861,7 @@
                         } catch (e) {
                             console.warn('⚠️ No se pudo limpiar usersCache:', e.message);
                         }
-                        
+
                         return { success: true, data: result.data };
                     } else {
                         console.log('⚠️ Backend /api/users falló, usando fallback a Supabase');
@@ -1875,7 +1875,7 @@
                 if (!client) return { success: true, data: [] };
 
                 let query = client.from('users').select('*');
-                
+
                 // Si el usuario actual es admin, intentar bypass RLS
                 if (window.currentUser && window.currentUser.role === 'admin') {
                     console.log('🔑 Usuario admin detectado, intentando obtener todos los usuarios...');
@@ -1892,23 +1892,23 @@
                         if (handleTableNotFound(error, 'users')) {
                             return { success: true, data: [] };
                         }
-                        
+
                         // Si es error de permisos, intentar consulta alternativa
                         if (error.message?.includes('permission') || error.code === 'PGRST301') {
                             console.log('🔄 Error de permisos, intentando consulta alternativa...');
-                            
+
                             // Consulta alternativa: incluir roles globales conocidos
                             const { data: altData, error: altError } = await client
                                 .from('users')
                                 .select('*')
                                 .in('role', ['admin', 'user', 'auditor', 'auditor_senior', 'socio', 'cliente']);
-                                
+
                             if (!altError && altData) {
                                 console.log(`✅ Consulta alternativa exitosa: ${altData.length} usuarios`);
                                 return { success: true, data: altData };
                             }
                         }
-                        
+
                         // Log más detallado del error
                         console.error('❌ Users.getAll error:', {
                             message: error.message,
@@ -1918,18 +1918,18 @@
                         });
                         throw error;
                     }
-                    
+
                     // Si la consulta directa funcionó pero devuelve pocos usuarios,
                     // podría ser por RLS restrictivo
                     if (data && data.length === 1 && window.currentUser) {
                         console.log('⚠️ Solo se obtuvo 1 usuario, posible restricción RLS');
                         console.log('💡 Considera revisar las políticas RLS en Supabase Dashboard');
-                        
+
                         // Intentar con RPC como último recurso
                         console.log('🔄 Intentando obtener usuarios vía RPC...');
                         try {
                             const { data: rpcData, error: rpcError } = await client.rpc('get_all_users');
-                            
+
                             if (!rpcError && rpcData) {
                                 console.log(`✅ RPC exitoso: ${rpcData.length} usuarios`);
                                 return { success: true, data: rpcData };
@@ -1940,19 +1940,19 @@
                             console.log('❌ Error en RPC:', rpcErr.message);
                         }
                     }
-                    
+
                     return { success: true, data: data || [] };
                 } else {
                     // Para usuarios no admin, aplicar consulta normal con RLS
                     const { data, error } = await query;
-                    
+
                     if (error) {
                         if (handleTableNotFound(error, 'users')) {
                             return { success: true, data: [] };
                         }
                         throw error;
                     }
-                    
+
                     return { success: true, data: data || [] };
                 }
             } catch (err) {
@@ -1977,17 +1977,17 @@
                 }
 
                 console.log('🔄 Obteniendo todos los usuarios vía RPC...');
-                
+
                 const { data, error } = await client.rpc('get_all_users');
-                
+
                 if (error) {
                     console.error('❌ Error en RPC get_all_users:', error);
                     return { success: false, error: error.message };
                 }
-                
+
                 console.log(`✅ RPC exitoso: ${data?.length || 0} usuarios obtenidos`);
                 return { success: true, data: data || [] };
-                
+
             } catch (err) {
                 console.error('⚠️ Users.getAllWithRPC excepción:', err.message);
                 return { success: false, error: err.message };
@@ -2088,15 +2088,15 @@
                         details: dbError.details,
                         hint: dbError.hint
                     });
-                    
+
                     // Si es error de permisos, sugerir solución
                     if (dbError.message?.includes('permission') || dbError.code === 'PGRST301') {
-                        return { 
-                            success: false, 
-                            error: 'Error de permisos. Las políticas RLS pueden estar bloqueando la eliminación. Contacta al administrador de Supabase.' 
+                        return {
+                            success: false,
+                            error: 'Error de permisos. Las políticas RLS pueden estar bloqueando la eliminación. Contacta al administrador de Supabase.'
                         };
                     }
-                    
+
                     return { success: false, error: dbError.message || 'Error al eliminar usuario de la base de datos' };
                 }
 
@@ -2569,18 +2569,18 @@
 
                 // Preparar datos para actualizar
                 const updateData = {};
-                
+
                 if (userData.name !== undefined) {
                     updateData.full_name = userData.name;
                 }
-                
+
                 if (userData.email !== undefined) {
                     updateData.email = userData.email;
                 }
-                
+
                 if (userData.role !== undefined) {
                     const normalizedRole = userData.role.toLowerCase().trim();
-                    
+
                     // Validar rol
                     if (!VALID_GLOBAL_ROLES.includes(normalizedRole)) {
                         return {
@@ -2588,10 +2588,10 @@
                             error: `Rol inválido: "${normalizedRole}". Solo se permiten roles globales: ${VALID_GLOBAL_ROLES.join(', ')}`
                         };
                     }
-                    
+
                     updateData.role = normalizedRole;
                 }
-                
+
                 if (userData.team !== undefined) {
                     // Obtener metadata existente y fusionar con el nuevo team
                     const { data: currentUser } = await client
@@ -2599,7 +2599,7 @@
                         .select('raw_user_meta_data')
                         .eq('id', userId)
                         .single();
-                    
+
                     const existingMetadata = currentUser?.raw_user_meta_data || {};
                     updateData.raw_user_meta_data = {
                         ...existingMetadata,

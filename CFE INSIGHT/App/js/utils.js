@@ -12,7 +12,7 @@
  * @param {boolean} isFormData - Si el body es FormData (no poner Content-Type)
  * @returns {Promise<Object>} Headers con Authorization
  */
-window.getAuthHeaders = async function(additionalHeaders = {}, isFormData = false) {
+window.getAuthHeaders = async function (additionalHeaders = {}, isFormData = false) {
     const headers = {
         ...additionalHeaders
     };
@@ -26,7 +26,7 @@ window.getAuthHeaders = async function(additionalHeaders = {}, isFormData = fals
     try {
         // Obtener sesión de Supabase
         let session = null;
-        
+
         if (typeof window.getSessionSilent === 'function') {
             session = await window.getSessionSilent();
         } else if (typeof window.getSupabaseSession === 'function') {
@@ -54,12 +54,12 @@ window.getAuthHeaders = async function(additionalHeaders = {}, isFormData = fals
  * @param {Object} options - Opciones de fetch
  * @returns {Promise<Response>} Respuesta del fetch
  */
-window.authenticatedFetch = async function(url, options = {}) {
+window.authenticatedFetch = async function (url, options = {}) {
     // Detectar si el body es FormData
     const isFormData = options.body instanceof FormData;
-    
+
     const authHeaders = await window.getAuthHeaders(options.headers || {}, isFormData);
-    
+
     return fetch(url, {
         ...options,
         headers: authHeaders
@@ -250,39 +250,6 @@ function incrementFailedAttempts(username) {
 function resetFailedAttempts(username) {
     const attemptsKey = `loginAttempts_${username}`;
     localStorage.removeItem(attemptsKey);
-}
-
-// Encryption functions - ELIMINADOS: ya no se usan
-// Ya no guardamos datos sensibles en localStorage
-const ENCRYPTION_KEY = 'CFE_INSIGHT_SECRET_KEY_2025'; // Mantenido solo para compatibilidad
-
-// Encrypt data - DEPRECATED
-function encryptData(data) {
-    console.warn('encryptData is deprecated. Do not store sensitive data in localStorage.');
-    return CryptoJS.AES.encrypt(JSON.stringify(data), ENCRYPTION_KEY).toString();
-}
-
-// Decrypt data - DEPRECATED
-function decryptData(encryptedData) {
-    console.warn('decryptData is deprecated. Do not store sensitive data in localStorage.');
-    try {
-        const bytes = CryptoJS.AES.decrypt(encryptedData, ENCRYPTION_KEY);
-        return JSON.parse(bytes.toString(CryptoJS.enc.Utf8));
-    } catch (e) {
-        console.error('Error decrypting data:', e);
-        return null;
-    }
-}
-
-// Secure localStorage functions - ELIMINADOS: no más localStorage para datos
-function setSecureItem(key, data) {
-    // Deprecated: Use database instead of localStorage
-    // Silently ignore to prevent console errors
-}
-
-function getSecureItem(key) {
-    // Deprecated: Use database instead of localStorage
-    return null;
 }
 
 // Advanced input sanitization to prevent XSS
@@ -569,8 +536,7 @@ async function getAuditSuggestions(logs, currentContext = {}) {
 
 // Función para logging de interacciones con IA
 function logAIInteraction(provider, prompt, response, context) {
-    const aiLogs = getSecureItem('aiInteractions') || [];
-    aiLogs.push({
+    aiInteractionsLog.push({
         id: Date.now(),
         timestamp: new Date().toISOString(),
         provider: provider,
@@ -579,30 +545,23 @@ function logAIInteraction(provider, prompt, response, context) {
         responseLength: response.length,
         user: getCurrentSession()?.name || 'unknown'
     });
-
-    // Mantener solo los últimos 100 logs de IA
-    if (aiLogs.length > 100) {
-        aiLogs.splice(0, aiLogs.length - 100);
+    if (aiInteractionsLog.length > 100) {
+        aiInteractionsLog.splice(0, aiInteractionsLog.length - 100);
     }
-
-    setSecureItem('aiInteractions', aiLogs);
 }
 
 // Función para obtener estadísticas de uso de IA
 function getAIUsageStats() {
-    const aiLogs = getSecureItem('aiInteractions') || [];
     const stats = {
-        totalInteractions: aiLogs.length,
+        totalInteractions: aiInteractionsLog.length,
         byProvider: {},
         byContext: {},
-        recentActivity: aiLogs.slice(-10) // Últimas 10 interacciones
+        recentActivity: aiInteractionsLog.slice(-10)
     };
-
-    aiLogs.forEach(log => {
+    aiInteractionsLog.forEach(log => {
         stats.byProvider[log.provider] = (stats.byProvider[log.provider] || 0) + 1;
         stats.byContext[log.context] = (stats.byContext[log.context] || 0) + 1;
     });
-
     return stats;
 }
 
