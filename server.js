@@ -219,7 +219,7 @@ async function authenticateToken(req, res, next) {
     }
 
     const authHeader = req.headers.authorization;
-    
+
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
         return res.status(401).json({
             success: false,
@@ -236,7 +236,7 @@ async function authenticateToken(req, res, next) {
             code: 'INVALID_TOKEN'
         });
     }
-    
+
     try {
         const { data: { user }, error } = await supabase.auth.getUser(token);
 
@@ -286,19 +286,19 @@ async function authenticateToken(req, res, next) {
                 code: 'NO_USER_ROLE'
             });
         }
-        
+
         req.user = {
             id: user.id,
             email: user.email || userProfile.email || null,
             role,
             profile: userProfile
         };
-        
+
         next();
     } catch (err) {
         console.error('❌ Error en autenticación:', err);
-        return res.status(500).json({ 
-            success: false, 
+        return res.status(500).json({
+            success: false,
             error: 'Error interno de autenticación',
             code: 'AUTH_ERROR'
         });
@@ -369,8 +369,8 @@ function requireNonClientForCommitmentMutation(req, res, next) {
 
 function requireAdmin(req, res, next) {
     if (!req.user || !isAdminRole(req.user.role)) {
-        return res.status(403).json({ 
-            success: false, 
+        return res.status(403).json({
+            success: false,
             error: 'Acceso denegado. Se requiere rol de administrador.',
             code: 'ADMIN_REQUIRED'
         });
@@ -382,8 +382,8 @@ function requireAdmin(req, res, next) {
 // NO autoriza escrituras destructivas: para eso está `requireDestructive`.
 function requireEditor(req, res, next) {
     if (!req.user || !isEditorRole(req.user.role)) {
-        return res.status(403).json({ 
-            success: false, 
+        return res.status(403).json({
+            success: false,
             error: 'Acceso denegado. Se requiere rol de socio, administrador o auditor.',
             code: 'EDITOR_REQUIRED'
         });
@@ -406,8 +406,8 @@ function requireDestructive(req, res, next) {
 // Cualquier usuario autenticado (ya verificado por authenticateToken)
 function requireAuth(req, res, next) {
     if (!req.user) {
-        return res.status(401).json({ 
-            success: false, 
+        return res.status(401).json({
+            success: false,
             error: 'Autenticación requerida',
             code: 'AUTH_REQUIRED'
         });
@@ -820,12 +820,40 @@ const AI_CONFIG = {
     openai: {
         apiKey: process.env.OPENAI_API_KEY,
         baseUrl: 'https://api.openai.com/v1',
+        timeoutMs: 30000,
         models: {
-            chat: 'gpt-3.5-turbo',
-            analysis: 'gpt-4'
+            // Modelos vigentes (gpt-3.5-turbo y gpt-4 fueron deprecados por OpenAI)
+            chat: process.env.OPENAI_MODEL_CHAT || 'gpt-4o-mini',
+            analysis: process.env.OPENAI_MODEL_ANALYSIS || 'gpt-4o'
         }
     }
 };
+
+// Error de proveedor de IA con estatus y detalle para el cliente
+class AIProviderError extends Error {
+    constructor(message, { status = 502, code = 'AI_PROVIDER_ERROR', details = '' } = {}) {
+        super(message);
+        this.name = 'AIProviderError';
+        this.status = status;
+        this.code = code;
+        this.details = sanitizeAIDetail(details);
+    }
+}
+
+// Evita filtrar claves en mensajes reenviados al navegador
+function sanitizeAIDetail(text) {
+    return String(text || '').replace(/sk-[A-Za-z0-9_-]+/g, '[REDACTED]').slice(0, 500);
+}
+
+function sendAIError(res, error, fallbackMessage) {
+    const isProviderError = error instanceof AIProviderError;
+    return res.status(isProviderError ? error.status : 500).json({
+        error: isProviderError ? error.message : 'Error interno del servidor',
+        code: isProviderError ? error.code : 'AI_INTERNAL_ERROR',
+        details: isProviderError ? error.details : 'Error inesperado al procesar la solicitud de IA',
+        message: fallbackMessage || 'Lo siento, hubo un error al procesar tu consulta con la IA. Por favor, intenta de nuevo más tarde.'
+    });
+}
 
 // Contextos para CFE INSIGHT
 const AI_CONTEXTS = {
@@ -932,7 +960,7 @@ app.get('/api/test-supabase', requireAdmin, async (req, res) => {
 // Los endpoints de creación/eliminación requieren rol de administrador
 
 // Get all users (requiere autenticación, cualquier usuario puede ver la lista)
-app.get('/api/users', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'USERS_ACCESS_DENIED', 'Acceso denegado a usuarios.'), async (req, res) => {
+app.get('/api/users', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'], 'USERS_ACCESS_DENIED', 'Acceso denegado a usuarios.'), async (req, res) => {
     try {
         // Usar service role para obtener todos los usuarios sin restricciones RLS
         const { data, error } = await supabase
@@ -960,7 +988,7 @@ app.get('/api/users', requireRoles(['admin','administrador','programador','socio
 });
 
 // Get user by username
-app.get('/api/users/:username', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'USERS_ACCESS_DENIED', 'Acceso denegado a usuarios.'), async (req, res) => {
+app.get('/api/users/:username', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'], 'USERS_ACCESS_DENIED', 'Acceso denegado a usuarios.'), async (req, res) => {
     const username = req.params.username;
     try {
         const { data, error } = await supabase
@@ -1064,7 +1092,7 @@ app.delete('/api/users/:username', requireAdmin, async (req, res) => {
 // Get user password by ID (security message)
 app.get('/api/users/:userId/password', requireAdmin, async (req, res) => {
     const { userId } = req.params;
-    
+
     try {
         // Verificar que el solicitante sea administrador
         const authHeader = req.headers.authorization;
@@ -1105,12 +1133,12 @@ app.get('/api/users/:userId/password', requireAdmin, async (req, res) => {
         if (userError || !targetUser) {
             return res.status(404).json({ success: false, error: 'Usuario no encontrado' });
         }
-        
+
         console.log(`🔒 Información de seguridad solicitada para usuario ${userId} por admin ${user.id}`);
-        
+
         // Mensaje de seguridad - no retornar contraseñas reales
-        res.json({ 
-            success: true, 
+        res.json({
+            success: true,
             securityMessage: '🔒 CONTRASEÑAS PROTEGIDAS',
             password: '••••••••',
             note: 'Por seguridad, las contraseñas están hasheadas y no pueden ser vistas. Usa el botón de restablecer contraseña para asignar una nueva.',
@@ -1137,16 +1165,16 @@ app.get('/api/users/:userId/password', requireAdmin, async (req, res) => {
 app.post('/api/users/:userId/reset-password', requireAdmin, async (req, res) => {
     const { userId } = req.params;
     const { newPassword } = req.body;
-    
+
     try {
         // Validar que se proporcionó una nueva contraseña
         if (!newPassword || newPassword.length < 6) {
-            return res.status(400).json({ 
-                success: false, 
-                error: 'La contraseña debe tener al menos 6 caracteres' 
+            return res.status(400).json({
+                success: false,
+                error: 'La contraseña debe tener al menos 6 caracteres'
             });
         }
-        
+
         // El middleware requireAdmin ya verificó que es administrador
         // req.user contiene la información del usuario autenticado
 
@@ -1169,17 +1197,17 @@ app.post('/api/users/:userId/reset-password', requireAdmin, async (req, res) => 
 
         if (resetError) {
             console.error('❌ Error restableciendo contraseña:', resetError);
-            return res.status(500).json({ 
-                success: false, 
-                error: 'No se pudo restablecer la contraseña' 
+            return res.status(500).json({
+                success: false,
+                error: 'No se pudo restablecer la contraseña'
             });
         }
-        
+
         console.log(`🔐 Contraseña restablecida para usuario ${userId} (${targetUser.email}) por admin ${req.user.id}`);
         console.log('💡 Notificación por correo: manejada por EmailJS en el frontend');
-        
-        res.json({ 
-            success: true, 
+
+        res.json({
+            success: true,
             message: `Contraseña restablecida correctamente para ${targetUser.full_name || targetUser.email}`,
             user: {
                 id: userId,
@@ -2105,7 +2133,7 @@ app.post('/api/commitments', requireEditor, requireNonClientForCommitmentMutatio
         team_id,
         user_id
     } = req.body;
-    
+
     console.log('🔍 POST /api/commitments - Datos recibidos:', {
         name,
         description,
@@ -2126,7 +2154,7 @@ app.post('/api/commitments', requireEditor, requireNonClientForCommitmentMutatio
         team_id,
         user_id
     });
-    
+
     try {
         const normalizedEntityId = entity_id ?? null;
 
@@ -2158,7 +2186,7 @@ app.post('/api/commitments', requireEditor, requireNonClientForCommitmentMutatio
             project_type,
             review_type
         };
-        
+
         // Agregar campos opcionales si existen
         if (budget_hours !== undefined && budget_hours !== null) insertData.budget_hours = budget_hours;
         if (budget_amount !== undefined && budget_amount !== null) insertData.budget_amount = budget_amount;
@@ -2180,7 +2208,7 @@ app.post('/api/commitments', requireEditor, requireNonClientForCommitmentMutatio
         } else {
             console.warn('⚠️ No se recibió user_id');
         }
-        
+
         // Persistir asignación directa si columnas existen (migración agrega clients/assigned_client_ids)
         insertData.clients = Array.isArray(assignedClientIds) ? assignedClientIds : [];
         insertData.assigned_client_ids = Array.isArray(assignedClientIds) ? assignedClientIds : [];
@@ -2227,7 +2255,7 @@ app.put('/api/commitments/:id', requireEditor, requireNonClientForCommitmentMuta
         reviewer,
         team_id
     } = req.body;
-    
+
     console.log('🔍 PUT /api/commitments/:id - Datos recibidos:', {
         id,
         name,
@@ -2248,7 +2276,7 @@ app.put('/api/commitments/:id', requireEditor, requireNonClientForCommitmentMuta
         reviewer,
         team_id
     });
-    
+
     try {
         // Asignación de clientes (visibilidad por compromiso)
         const hasClientAssignmentField = req.body && (
@@ -2291,7 +2319,7 @@ app.put('/api/commitments/:id', requireEditor, requireNonClientForCommitmentMuta
             project_type,
             review_type
         };
-        
+
         // Agregar campos opcionales si existen
         if (budget_hours !== undefined && budget_hours !== null) {
             updateData.budget_hours = budget_hours;
@@ -2450,7 +2478,7 @@ app.delete('/api/commitments/:id', requireNonClientForCommitmentMutation, requir
 // ============================================
 
 // Get all work groups
-app.get('/api/work-groups', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior','cliente'], 'GROUPS_ACCESS_DENIED', 'Acceso denegado a grupos.'), async (req, res) => {
+app.get('/api/work-groups', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior', 'cliente'], 'GROUPS_ACCESS_DENIED', 'Acceso denegado a grupos.'), async (req, res) => {
     try {
         const { data, error } = await supabase
             .from('work_groups')
@@ -2466,7 +2494,7 @@ app.get('/api/work-groups', requireRoles(['admin','administrador','programador',
 });
 
 // Get work group by ID
-app.get('/api/work-groups/:id', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior','cliente'], 'GROUPS_ACCESS_DENIED', 'Acceso denegado a grupos.'), async (req, res) => {
+app.get('/api/work-groups/:id', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior', 'cliente'], 'GROUPS_ACCESS_DENIED', 'Acceso denegado a grupos.'), async (req, res) => {
     const id = req.params.id;
     try {
         const { data, error } = await supabase
@@ -2490,7 +2518,7 @@ app.get('/api/work-groups/:id', requireRoles(['admin','administrador','programad
 
 // Create a new work group (REQUIERE ROL DE EDITOR)
 app.post('/api/work-groups', requireEditor, async (req, res) => {
-    if (isClientRole(req?.user?.role)) return res.status(403).json({ success:false, error:'Acceso restringido: cliente no puede gestionar grupos.', code:'CLIENT_GROUP_FORBIDDEN' });
+    if (isClientRole(req?.user?.role)) return res.status(403).json({ success: false, error: 'Acceso restringido: cliente no puede gestionar grupos.', code: 'CLIENT_GROUP_FORBIDDEN' });
     const { name, description, members, commitments } = req.body;
     try {
         const { data, error } = await supabase
@@ -2508,7 +2536,7 @@ app.post('/api/work-groups', requireEditor, async (req, res) => {
 
 // Update a work group (REQUIERE ROL DE EDITOR)
 app.put('/api/work-groups/:id', requireEditor, async (req, res) => {
-    if (isClientRole(req?.user?.role)) return res.status(403).json({ success:false, error:'Acceso restringido: cliente no puede gestionar grupos.', code:'CLIENT_GROUP_FORBIDDEN' });
+    if (isClientRole(req?.user?.role)) return res.status(403).json({ success: false, error: 'Acceso restringido: cliente no puede gestionar grupos.', code: 'CLIENT_GROUP_FORBIDDEN' });
     const id = req.params.id;
     const { name, description, members, commitments } = req.body;
     try {
@@ -2548,7 +2576,7 @@ app.delete('/api/work-groups/:id', requireDestructive, async (req, res) => {
 // ============================================
 
 // Get all records with pagination
-app.get('/api/records', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior','cliente'], 'RECORDS_ACCESS_DENIED', 'Acceso denegado a registros.'), async (req, res) => {
+app.get('/api/records', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior', 'cliente'], 'RECORDS_ACCESS_DENIED', 'Acceso denegado a registros.'), async (req, res) => {
     try {
         const { limit = 100, offset = 0, username, action } = req.query;
         const requester = getRequester(req);
@@ -2593,7 +2621,7 @@ app.get('/api/records', requireRoles(['admin','administrador','programador','soc
 });
 
 // Get record by ID
-app.get('/api/records/:id', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior','cliente'], 'RECORDS_ACCESS_DENIED', 'Acceso denegado a registros.'), async (req, res) => {
+app.get('/api/records/:id', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior', 'cliente'], 'RECORDS_ACCESS_DENIED', 'Acceso denegado a registros.'), async (req, res) => {
     const id = req.params.id;
     try {
         const requester = getRequester(req);
@@ -2614,7 +2642,7 @@ app.get('/api/records/:id', requireRoles(['admin','administrador','programador',
                 const ownByEmail = requester.email && data.username && String(data.username).toLowerCase() === String(requester.email).toLowerCase();
                 const ownByName = requester.name && data.username && String(data.username).toLowerCase() === String(requester.name).toLowerCase();
                 const allowed = ownById || ownByUsername || ownByEmail || ownByName || await canClientAccessRecord(data, requester.id);
-                if (!allowed) return res.status(403).json({ success:false, error:'Acceso denegado: registro no relacionado con el cliente.', code:'CLIENT_RECORD_FORBIDDEN' });
+                if (!allowed) return res.status(403).json({ success: false, error: 'Acceso denegado: registro no relacionado con el cliente.', code: 'CLIENT_RECORD_FORBIDDEN' });
             }
             res.json({ success: true, data });
         }
@@ -2625,7 +2653,7 @@ app.get('/api/records/:id', requireRoles(['admin','administrador','programador',
 });
 
 // Create a new record (log)
-app.post('/api/records', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior','cliente'], 'RECORDS_ACCESS_DENIED', 'Acceso denegado a registros.'), async (req, res) => {
+app.post('/api/records', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior', 'cliente'], 'RECORDS_ACCESS_DENIED', 'Acceso denegado a registros.'), async (req, res) => {
     const { username, action, entity, commitment, details } = req.body;
     try {
         const { data, error } = await supabase
@@ -2659,7 +2687,7 @@ app.delete('/api/records/:id', requireDestructive, async (req, res) => {
 });
 
 // Get records by date range
-app.get('/api/records/range/:startDate/:endDate', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior','cliente'], 'RECORDS_ACCESS_DENIED', 'Acceso denegado a registros.'), async (req, res) => {
+app.get('/api/records/range/:startDate/:endDate', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior', 'cliente'], 'RECORDS_ACCESS_DENIED', 'Acceso denegado a registros.'), async (req, res) => {
     const { startDate, endDate } = req.params;
     try {
         const { data, error } = await supabase
@@ -2725,7 +2753,7 @@ app.post('/api/auth/login', (_req, res) => {
 // AUDIT LOGS SERVICE ENDPOINTS
 // ============================================
 
-app.get('/api/audit/logs', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'AUDIT_LOGS_DENIED', 'Acceso denegado a logs de auditoría.'), async (req, res) => {
+app.get('/api/audit/logs', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'], 'AUDIT_LOGS_DENIED', 'Acceso denegado a logs de auditoría.'), async (req, res) => {
     try {
         const sinceParam = sanitizeString(req.query.since);
         const limitParam = parseIntWithDefault(req.query.limit, 200);
@@ -2879,7 +2907,7 @@ app.post('/api/audit/reviews', requireAuditAccess, async (req, res) => {
 // ============================================
 
 // Get all users
-app.get('/api/usuarios', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'USERS_ACCESS_DENIED', 'Acceso denegado a usuarios.'), async (req, res) => {
+app.get('/api/usuarios', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'], 'USERS_ACCESS_DENIED', 'Acceso denegado a usuarios.'), async (req, res) => {
     try {
         const { data, error } = await supabase
             .from('users')
@@ -2895,7 +2923,7 @@ app.get('/api/usuarios', requireRoles(['admin','administrador','programador','so
 });
 
 // Get user by ID
-app.get('/api/usuarios/:id', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'USERS_ACCESS_DENIED', 'Acceso denegado a usuarios.'), async (req, res) => {
+app.get('/api/usuarios/:id', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'], 'USERS_ACCESS_DENIED', 'Acceso denegado a usuarios.'), async (req, res) => {
     try {
         const { id } = req.params;
         const { data, error } = await supabase
@@ -2990,10 +3018,10 @@ app.post('/api/usuarios', requireAdmin, async (req, res) => {
 app.put('/api/usuarios/:id', requireAdmin, async (req, res) => {
     const { id } = req.params;
     const body = req.body || {};
-    
+
     // Construir payload dinámicamente solo con los campos proporcionados
     const payload = {};
-    
+
     if (body.username !== undefined) payload.username = body.username;
     if (body.full_name !== undefined) payload.full_name = body.full_name;
     if (body.name !== undefined) payload.full_name = body.name;
@@ -3019,7 +3047,7 @@ app.put('/api/usuarios/:id', requireAdmin, async (req, res) => {
             console.error('❌ Error en Supabase al actualizar usuario:', error);
             throw error;
         }
-        
+
         if (!data || !data.length) {
             return res.status(404).json({ success: false, error: 'Usuario no encontrado' });
         }
@@ -3051,7 +3079,7 @@ app.delete('/api/usuarios/:id', requireAdmin, async (req, res) => {
 
 
 // Get all clientes
-app.get('/api/clientes', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'CLIENTES_ACCESS_DENIED', 'Acceso denegado a clientes.'), async (req, res) => {
+app.get('/api/clientes', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'], 'CLIENTES_ACCESS_DENIED', 'Acceso denegado a clientes.'), async (req, res) => {
     try {
         const { data, error } = await supabase
             .from('clientes')
@@ -3074,7 +3102,7 @@ app.get('/api/clientes', requireRoles(['admin','administrador','programador','so
 });
 
 // Get cliente by ID
-app.get('/api/clientes/:id', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'CLIENTES_ACCESS_DENIED', 'Acceso denegado a clientes.'), async (req, res) => {
+app.get('/api/clientes/:id', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'], 'CLIENTES_ACCESS_DENIED', 'Acceso denegado a clientes.'), async (req, res) => {
     const id = req.params.id;
     try {
         const { data, error } = await supabase
@@ -3105,7 +3133,7 @@ app.get('/api/clientes/:id', requireRoles(['admin','administrador','programador'
 
 // Create a new cliente (REQUIERE ROL DE EDITOR)
 app.post('/api/clientes', requireEditor, async (req, res) => {
-    if (isClientRole(req?.user?.role)) return res.status(403).json({success:false,error:'Acceso restringido para cliente.',code:'CLIENT_FORBIDDEN'});
+    if (isClientRole(req?.user?.role)) return res.status(403).json({ success: false, error: 'Acceso restringido para cliente.', code: 'CLIENT_FORBIDDEN' });
     const { nombre_empresa, nit, direccion, telefono, user_id } = req.body;
     try {
         const { data, error } = await supabase
@@ -3123,7 +3151,7 @@ app.post('/api/clientes', requireEditor, async (req, res) => {
 
 // Update a cliente (REQUIERE ROL DE EDITOR)
 app.put('/api/clientes/:id', requireEditor, async (req, res) => {
-    if (isClientRole(req?.user?.role)) return res.status(403).json({success:false,error:'Acceso restringido para cliente.',code:'CLIENT_FORBIDDEN'});
+    if (isClientRole(req?.user?.role)) return res.status(403).json({ success: false, error: 'Acceso restringido para cliente.', code: 'CLIENT_FORBIDDEN' });
     const id = req.params.id;
     const { nombre_empresa, nit, direccion, telefono, user_id } = req.body;
     try {
@@ -3810,7 +3838,7 @@ app.post('/api/auth/logout', async (req, res) => {
 });
 
 // Endpoint para procesar archivos y hacer consultas IA
-app.post('/api/ai/process-files', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'AI_ACCESS_DENIED', 'Acceso restringido al asistente IA.'), upload.array('files', 5), async (req, res) => {
+app.post('/api/ai/process-files', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'], 'AI_ACCESS_DENIED', 'Acceso restringido al asistente IA.'), upload.array('files', 5), async (req, res) => {
     try {
         const { prompt, context = 'soporte' } = req.body;
         const files = req.files || [];
@@ -3862,15 +3890,12 @@ app.post('/api/ai/process-files', requireRoles(['admin','administrador','program
 
     } catch (error) {
         console.error('Error en /api/ai/process-files:', error);
-        res.status(500).json({
-            error: 'Error interno del servidor',
-            message: 'Lo siento, hubo un error al procesar tu consulta con la IA. Por favor, intenta de nuevo más tarde.'
-        });
+        return sendAIError(res, error, 'Lo siento, hubo un error al procesar tu consulta con la IA. Por favor, intenta de nuevo más tarde.');
     }
 });
 
 // Endpoint proxy para llamadas a IA
-app.post('/api/ai/call', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'AI_ACCESS_DENIED', 'Acceso restringido al asistente IA.'), async (req, res) => {
+app.post('/api/ai/call', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'], 'AI_ACCESS_DENIED', 'Acceso restringido al asistente IA.'), async (req, res) => {
     try {
         const { prompt, context = 'soporte', provider = 'openai', options = {} } = req.body;
 
@@ -3899,43 +3924,93 @@ app.post('/api/ai/call', requireRoles(['admin','administrador','programador','so
 
     } catch (error) {
         console.error('Error en /api/ai/call:', error);
-        res.status(500).json({
-            error: 'Error interno del servidor',
-            message: 'Lo siento, hubo un error al procesar tu consulta con la IA. Por favor, intenta de nuevo más tarde.'
-        });
+        return sendAIError(res, error, 'Lo siento, hubo un error al procesar tu consulta con la IA. Por favor, intenta de nuevo más tarde.');
     }
 });
 
 // Función para llamar a OpenAI
 async function callOpenAI(prompt, systemPrompt, maxTokens, temperature) {
-    const response = await fetch(`${AI_CONFIG.openai.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${AI_CONFIG.openai.apiKey}`
-        },
-        body: JSON.stringify({
-            model: AI_CONFIG.openai.models.chat,
-            messages: [
-                { role: 'system', content: systemPrompt },
-                { role: 'user', content: prompt }
-            ],
-            max_tokens: maxTokens,
-            temperature: temperature
-        })
-    });
-
-    if (!response.ok) {
-        const errorData = await response.text();
-        throw new Error(`Error de OpenAI: ${response.status} ${response.statusText} - ${errorData}`);
+    if (!AI_CONFIG.openai.apiKey) {
+        throw new AIProviderError('OPENAI_API_KEY no está configurada en el servidor', {
+            status: 503,
+            code: 'AI_KEY_MISSING'
+        });
     }
 
-    const data = await response.json();
-    return data.choices[0].message.content.trim();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), AI_CONFIG.openai.timeoutMs);
+
+    let response;
+    try {
+        response = await fetch(`${AI_CONFIG.openai.baseUrl}/chat/completions`, {
+            method: 'POST',
+            signal: controller.signal,
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${AI_CONFIG.openai.apiKey}`
+            },
+            body: JSON.stringify({
+                model: AI_CONFIG.openai.models.chat,
+                messages: [
+                    { role: 'system', content: systemPrompt },
+                    { role: 'user', content: prompt }
+                ],
+                max_tokens: maxTokens,
+                temperature: temperature
+            })
+        });
+    } catch (error) {
+        const isTimeout = error.name === 'AbortError';
+        throw new AIProviderError(
+            isTimeout ? 'Tiempo de espera agotado al contactar a OpenAI' : 'No se pudo conectar con OpenAI',
+            {
+                status: 502,
+                code: isTimeout ? 'AI_TIMEOUT' : 'AI_NETWORK_ERROR',
+                details: error.message
+            }
+        );
+    } finally {
+        clearTimeout(timeout);
+    }
+
+    if (!response.ok) {
+        const rawDetail = await response.text().catch(() => '');
+        let providerCode = '';
+        let providerMessage = '';
+        try {
+            const parsed = JSON.parse(rawDetail);
+            providerCode = parsed?.error?.code || '';
+            providerMessage = parsed?.error?.message || '';
+        } catch (_) { /* la respuesta no es JSON */ }
+
+        const quotaCodes = ['insufficient_quota', 'credit_balance_exhausted', 'billing_not_active'];
+        const isQuota = quotaCodes.includes(providerCode) || response.status === 429;
+
+        throw new AIProviderError(
+            `Error del proveedor de IA (${response.status})${providerCode ? `: ${providerCode}` : ''}`,
+            {
+                status: isQuota ? 503 : 502,
+                code: isQuota ? 'AI_QUOTA_EXCEEDED' : 'AI_PROVIDER_ERROR',
+                details: providerMessage || rawDetail || response.statusText
+            }
+        );
+    }
+
+    const data = await response.json().catch(() => null);
+    const content = data?.choices?.[0]?.message?.content;
+    if (!content) {
+        throw new AIProviderError('OpenAI devolvió una respuesta vacía', {
+            status: 502,
+            code: 'AI_EMPTY_RESPONSE',
+            details: JSON.stringify(data?.choices?.[0]?.finish_reason || data?.error || '')
+        });
+    }
+
+    return content.trim();
 }
 
 // Endpoint para análisis de logs
-app.post('/api/ai/analyze-logs', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'AI_ACCESS_DENIED', 'Acceso restringido al asistente IA.'), async (req, res) => {
+app.post('/api/ai/analyze-logs', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'], 'AI_ACCESS_DENIED', 'Acceso restringido al asistente IA.'), async (req, res) => {
     try {
         const { logs, analysisType = 'general' } = req.body;
 
@@ -3967,12 +4042,12 @@ app.post('/api/ai/analyze-logs', requireRoles(['admin','administrador','programa
 
     } catch (error) {
         console.error('Error en /api/ai/analyze-logs:', error);
-        res.status(500).json({ error: 'Error al analizar logs' });
+        return sendAIError(res, error, 'Error al analizar logs. Por favor, intenta de nuevo más tarde.');
     }
 });
 
 // Endpoint para generar reportes
-app.post('/api/ai/generate-report', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'AI_ACCESS_DENIED', 'Acceso restringido a reportes IA.'), async (req, res) => {
+app.post('/api/ai/generate-report', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'], 'AI_ACCESS_DENIED', 'Acceso restringido a reportes IA.'), async (req, res) => {
     try {
         const { data, reportType = 'general' } = req.body;
 
@@ -3996,7 +4071,7 @@ app.post('/api/ai/generate-report', requireRoles(['admin','administrador','progr
 
     } catch (error) {
         console.error('Error en /api/ai/generate-report:', error);
-        res.status(500).json({ error: 'Error al generar reporte' });
+        return sendAIError(res, error, 'Error al generar reporte. Por favor, intenta de nuevo más tarde.');
     }
 });
 
@@ -4014,12 +4089,12 @@ app.get('/api/excel/latest', async (req, res) => {
         console.log('  entity_id:', entity_id);
         console.log('  commitment_id:', commitment_id);
         console.log('  req.headers:', Object.keys(req.headers));
-        
+
         if (!userId) {
             console.error('❌ ERROR: userId es null/undefined');
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         let query = supabase
             .from('conjuntos_datos')
             .select(summaryOnly ? 'id, nombre, entity_id, commitment_id, created_at, fecha_importacion' : '*')
@@ -4033,16 +4108,16 @@ app.get('/api/excel/latest', async (req, res) => {
             console.log('🔍 Sin contexto de entidad/compromiso, filtrando por usuario:', userId);
             query = query.eq('user_id', userId);
         }
-        
+
         // Verificar query SQL generado
         console.log('🔍 Executing query for conjuntos_datos...');
-        
+
         const { data, error } = await query
             .order('fecha_importacion', { ascending: false })
             .limit(1);
-        
-        console.log('🔍 Query result:', { 
-            dataCount: data?.length || 0, 
+
+        console.log('🔍 Query result:', {
+            dataCount: data?.length || 0,
             error: error?.message,
             errorDetails: error,
             firstRecord: data?.[0] ? {
@@ -4062,9 +4137,9 @@ app.get('/api/excel/latest', async (req, res) => {
 
         if (data && data.length > 0) {
             const conjunto = data[0];
-            
+
             console.log('✅ Conjunto encontrado, procesando datos...');
-            
+
             if (summaryOnly) {
                 return res.json({
                     success: true,
@@ -4097,9 +4172,9 @@ app.get('/api/excel/latest', async (req, res) => {
                 uploadedAt: conjunto.created_at,
                 totalSheets: conjunto.data?.totalSheets || 0
             };
-            
+
             console.log('✅ Datos procesados exitosamente, sheets_count:', responseData.sheets_data.length);
-            
+
             res.json({
                 success: true,
                 data: responseData
@@ -4132,13 +4207,13 @@ app.post('/api/excel/save-temp-data', async (req, res) => {
     try {
         const userId = getAuthenticatedUserId(req);
         const { files, mappings, entity_id, commitment_id } = req.body;
-        
+
         console.log('💾 Save temp data request - User ID:', userId, 'Entity ID:', entity_id, 'Commitment ID:', commitment_id);
-        
+
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         if (!files || files.length === 0) {
             return res.status(400).json({ success: false, error: 'No hay archivos para guardar' });
         }
@@ -4167,7 +4242,7 @@ app.post('/api/excel/save-temp-data', async (req, res) => {
         for (const file of files) {
             try {
                 console.log('💾 Guardando archivo:', file.filename, 'con contexto:', { entity_id, commitment_id });
-                
+
                 // Preparar datos del dataset con contexto
                 const datasetData = {
                     nombre: file.filename,
@@ -4237,21 +4312,21 @@ app.post('/api/excel/save-temp-data', async (req, res) => {
 app.post('/api/excel/process-mapping', async (req, res) => {
     try {
         const { mappingData, fileId } = req.body;
-        
+
         console.log('🔄 Procesando mapeo de columnas...');
         console.log('📊 Mapping data:', mappingData);
         console.log('🆔 File ID:', fileId);
 
         if (!mappingData || !fileId) {
-            return res.status(400).json({ 
-                success: false, 
-                error: 'Faltan datos de mapeo o ID del archivo' 
+            return res.status(400).json({
+                success: false,
+                error: 'Faltan datos de mapeo o ID del archivo'
             });
         }
 
         // Obtener el conjunto de datos de la base de datos
         const userId = getAuthenticatedUserId(req);
-        
+
         const { data: conjuntoData, error: conjuntoError } = await supabase
             .from('conjuntos_datos')
             .select('*')
@@ -4260,16 +4335,16 @@ app.post('/api/excel/process-mapping', async (req, res) => {
 
         if (conjuntoError) {
             console.error('Error obteniendo conjunto de datos:', conjuntoError);
-            return res.status(500).json({ 
-                success: false, 
-                error: 'Error obteniendo datos del Excel' 
+            return res.status(500).json({
+                success: false,
+                error: 'Error obteniendo datos del Excel'
             });
         }
 
         if (!conjuntoData) {
-            return res.status(404).json({ 
-                success: false, 
-                error: 'No se encontraron datos de Excel o no tienes permiso para acceder' 
+            return res.status(404).json({
+                success: false,
+                error: 'No se encontraron datos de Excel o no tienes permiso para acceder'
             });
         }
 
@@ -4278,7 +4353,7 @@ app.post('/api/excel/process-mapping', async (req, res) => {
 
         // Extraer las cuentas del Excel usando el mapeo
         const extractedAccounts = await extractAccountsFromExcel(conjunto, mappingData);
-        
+
         console.log('✅ Cuentas extraídas:', extractedAccounts.length);
 
         // Guardar las cuentas procesadas en la tabla 'cuentas_contables'
@@ -4319,7 +4394,7 @@ app.post('/api/excel/process-mapping', async (req, res) => {
             // Actualizar el conjunto_datos con estado procesado
             const { error: updateConjuntoError } = await supabase
                 .from('conjuntos_datos')
-                .update({ 
+                .update({
                     estado: 'procesado',
                     updated_at: new Date().toISOString()
                 })
@@ -4332,19 +4407,19 @@ app.post('/api/excel/process-mapping', async (req, res) => {
         } catch (insertError) {
             console.error('Error general al guardar cuentas procesadas:', insertError);
         }
-        
+
         res.json({
             success: true,
             message: 'Mapeo procesado correctamente',
             extractedAccounts: extractedAccounts.length,
             accounts: extractedAccounts
         });
-        
+
     } catch (error) {
         console.error('Error en /api/excel/process-mapping:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: 'Error interno del servidor: ' + error.message 
+        res.status(500).json({
+            success: false,
+            error: 'Error interno del servidor: ' + error.message
         });
     }
 });
@@ -4353,11 +4428,11 @@ app.post('/api/excel/process-mapping', async (req, res) => {
 app.post('/api/excel/preview', upload.array('files', 5), async (req, res) => {
     try {
         const files = req.files || [];
-        
+
         if (files.length === 0) {
-            return res.status(400).json({ 
-                success: false, 
-                error: 'No se proporcionaron archivos' 
+            return res.status(400).json({
+                success: false,
+                error: 'No se proporcionaron archivos'
             });
         }
 
@@ -4368,7 +4443,7 @@ app.post('/api/excel/preview', upload.array('files', 5), async (req, res) => {
                 // Procesar el archivo Excel para previsualización
                 const workbook = xlsx.read(file.buffer, { type: 'buffer' });
                 const preview = generatePreview(workbook, file.originalname);
-                
+
                 previews.push(preview);
 
             } catch (error) {
@@ -4388,9 +4463,9 @@ app.post('/api/excel/preview', upload.array('files', 5), async (req, res) => {
 
     } catch (error) {
         console.error('Error en /api/excel/preview:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: 'Error procesando archivos' 
+        res.status(500).json({
+            success: false,
+            error: 'Error procesando archivos'
         });
     }
 });
@@ -4408,7 +4483,7 @@ function generatePreview(workbook, filename) {
         workbook.SheetNames.forEach((sheetName, index) => {
             const worksheet = workbook.Sheets[sheetName];
             const jsonData = xlsx.utils.sheet_to_json(worksheet, { header: 1 });
-            
+
             if (jsonData.length > 0) {
                 const sheetPreview = {
                     name: sheetName,
@@ -4419,7 +4494,7 @@ function generatePreview(workbook, filename) {
                     previewData: jsonData.slice(0, 6), // Primeras 6 filas para previsualización
                     detectedType: identifySheetType(sheetName, jsonData[0])
                 };
-                
+
                 preview.sheets.push(sheetPreview);
             }
         });
@@ -4455,10 +4530,10 @@ function analyzeExcelLikeCaseWare(workbook, filename) {
         workbook.SheetNames.forEach((sheetName, index) => {
             const worksheet = workbook.Sheets[sheetName];
             const jsonData = xlsx.utils.sheet_to_json(worksheet, { header: 1 });
-            
+
             const sheetAnalysis = analyzeSheetLikeCaseWare(sheetName, jsonData, index);
             analysis.sheets.push(sheetAnalysis);
-            
+
             // Acumular totales
             if (sheetAnalysis.type === 'Trial Balance' || sheetAnalysis.type === 'Balance Sheet') {
                 analysis.totals.debits += sheetAnalysis.totals.debits;
@@ -4469,29 +4544,29 @@ function analyzeExcelLikeCaseWare(workbook, filename) {
 
         // Análisis global estilo CaseWare
         analysis.isBalanced = Math.abs(analysis.totals.debits - analysis.totals.credits) < 0.01;
-        
+
         // Detectar tipo de archivo
         analysis.fileType = detectFileType(analysis.sheets);
-        
+
         // Análisis de calidad de datos
         analysis.dataQuality = analyzeDataQuality(analysis.accounts);
-        
+
         // Generar hallazgos de auditoría
         analysis.auditFindings = generateAuditFindings(analysis.accounts, analysis.totals);
-        
+
         // Estadísticas
         analysis.statistics = {
             totalAccounts: analysis.accounts.length,
             totalSheets: analysis.sheets.length,
-            zeroBalanceAccounts: analysis.accounts.filter(acc => 
+            zeroBalanceAccounts: analysis.accounts.filter(acc =>
                 Math.abs(acc.debit - acc.credit) < 0.01).length,
-            highValueAccounts: analysis.accounts.filter(acc => 
+            highValueAccounts: analysis.accounts.filter(acc =>
                 Math.max(acc.debit, acc.credit) > 1000000).length
         };
 
         // Detectar anomalías
         analysis.anomalies = detectAnomalies(analysis.accounts);
-        
+
         // Generar recomendaciones
         analysis.recommendations = generateRecommendations(analysis);
 
@@ -4499,7 +4574,7 @@ function analyzeExcelLikeCaseWare(workbook, filename) {
         console.error('Error en análisis CaseWare:', error);
         analysis.success = false;
         analysis.error = error.message;
-        
+
         // Asegurar que todas las propiedades tengan valores predeterminados
         analysis.statistics = analysis.statistics || {
             totalAccounts: 0,
@@ -4539,30 +4614,30 @@ function analyzeSheetLikeCaseWare(sheetName, jsonData, sheetIndex) {
         sheetAnalysis.hasHeaders = detectHeaders(jsonData[0]);
         const dataStart = sheetAnalysis.hasHeaders ? 1 : 0;
         const dataRows = jsonData.slice(dataStart);
-        
+
         // Identificar tipo de hoja
         sheetAnalysis.type = identifySheetType(sheetName, jsonData[0]);
-        
+
         // Extraer cuentas si es balance o estado financiero
         if (sheetAnalysis.type === 'Trial Balance' || sheetAnalysis.type === 'Balance Sheet') {
             console.log(`📊 Analizando hoja: ${sheetName}`);
             console.log(`📋 Encabezados:`, jsonData[0]);
-            
+
             const accounts = extractAccountsFromRows(dataRows, jsonData[0]);
             sheetAnalysis.accounts = accounts;
-            
+
             console.log(`📈 Cuentas extraídas: ${accounts.length}`);
             console.log(`💰 Primeras 3 cuentas:`, accounts.slice(0, 3));
-            
+
             // Calcular totales
             accounts.forEach(acc => {
                 sheetAnalysis.totals.debits += acc.debit;
                 sheetAnalysis.totals.credits += acc.credit;
             });
-            
+
             console.log(`💵 Totales calculados: Débitos=${sheetAnalysis.totals.debits}, Créditos=${sheetAnalysis.totals.credits}`);
         }
-        
+
         // Análisis de calidad
         sheetAnalysis.quality = analyzeSheetQuality(dataRows);
     }
@@ -4573,9 +4648,9 @@ function analyzeSheetLikeCaseWare(sheetName, jsonData, sheetIndex) {
 // Detectar encabezados
 function detectHeaders(firstRow) {
     const headerPatterns = ['cuenta', 'número', 'descripción', 'débito', 'crédito', 'saldo'];
-    return firstRow.some(cell => 
-        cell && typeof cell === 'string' && 
-        headerPatterns.some(pattern => 
+    return firstRow.some(cell =>
+        cell && typeof cell === 'string' &&
+        headerPatterns.some(pattern =>
             cell.toLowerCase().includes(pattern)
         )
     );
@@ -4585,20 +4660,20 @@ function detectHeaders(firstRow) {
 function identifySheetType(sheetName, headers) {
     const name = sheetName.toLowerCase();
     const headerStr = headers ? headers.join(' ').toLowerCase() : '';
-    
-    if (name.includes('balance') || name.includes('trial') || 
+
+    if (name.includes('balance') || name.includes('trial') ||
         headerStr.includes('débito') || headerStr.includes('crédito')) {
         return 'Trial Balance';
-    } else if (name.includes('income') || name.includes('pérdidas') || 
-               name.includes('ganancias')) {
+    } else if (name.includes('income') || name.includes('pérdidas') ||
+        name.includes('ganancias')) {
         return 'Income Statement';
-    } else if (name.includes('balance sheet') || name.includes('estado') || 
-               name.includes('situación')) {
+    } else if (name.includes('balance sheet') || name.includes('estado') ||
+        name.includes('situación')) {
         return 'Balance Sheet';
     } else if (name.includes('cash') || name.includes('efectivo')) {
         return 'Cash Flow';
     }
-    
+
     return 'Data Sheet';
 }
 
@@ -4606,14 +4681,14 @@ function identifySheetType(sheetName, headers) {
 function extractAccountsFromRows(dataRows, headers) {
     const accounts = [];
     const colMapping = mapColumns(headers);
-    
+
     console.log(`🔍 Procesando ${dataRows.length} filas con mapeo:`, colMapping);
-    
+
     dataRows.forEach((row, index) => {
         if (row && row.length > 0 && isValidAccountRow(row)) {
             let debitValue = 0;
             let creditValue = 0;
-            
+
             // Extraer valores según el mapeo
             if (colMapping.debit >= 0 && colMapping.credit >= 0) {
                 // Si hay columnas separadas de débito/crédito
@@ -4630,7 +4705,7 @@ function extractAccountsFromRows(dataRows, headers) {
                     creditValue = Math.abs(balanceValue);
                 }
             }
-            
+
             const account = {
                 row: index + 2, // +2 porque incluye encabezado y es 1-based
                 number: extractAccountNumber(row, colMapping.number),
@@ -4639,17 +4714,17 @@ function extractAccountsFromRows(dataRows, headers) {
                 credit: creditValue,
                 balance: 0
             };
-            
+
             account.balance = account.debit - account.credit;
-            
+
             console.log(`📊 Fila ${index + 2}: ${account.number} - ${account.name} | Débito: ${account.debit} | Crédito: ${account.credit}`);
-            
+
             if (account.number || account.name) {
                 accounts.push(account);
             }
         }
     });
-    
+
     console.log(`📈 Total cuentas procesadas: ${accounts.length}`);
     return accounts;
 }
@@ -4657,15 +4732,15 @@ function extractAccountsFromRows(dataRows, headers) {
 // Mapear columnas
 function mapColumns(headers) {
     const mapping = { number: -1, name: -1, debit: -1, credit: -1 };
-    
+
     if (!headers) return mapping;
-    
+
     console.log(`🔍 Mapeando columnas para encabezados:`, headers);
-    
+
     headers.forEach((header, index) => {
         if (header) {
             const h = header.toString().toLowerCase();
-            
+
             // Número de cuenta (español e inglés) - buscar "Account Number" específicamente primero
             if (h === 'account number' || h === 'cuenta' || h === 'número') {
                 mapping.number = index;
@@ -4684,7 +4759,7 @@ function mapColumns(headers) {
             }
         }
     });
-    
+
     // Si no se encontraron débitos/créditos específicos, intentar con columnas de año
     if (mapping.debit === -1 && mapping.credit === -1) {
         headers.forEach((header, index) => {
@@ -4700,7 +4775,7 @@ function mapColumns(headers) {
             }
         });
     }
-    
+
     console.log(`📍 Mapeo de columnas:`, mapping);
     return mapping;
 }
@@ -4781,7 +4856,7 @@ function detectColumnMapping(headers) {
         }
 
         // Número de cuenta (detección exacta primero)
-        if (rawHeader === 'Numero' || rawHeader === 'numero' || h.includes('numero') || h.includes('número') || h.includes('num') || h.includes('no.') || h === 'account number' || 
+        if (rawHeader === 'Numero' || rawHeader === 'numero' || h.includes('numero') || h.includes('número') || h.includes('num') || h.includes('no.') || h === 'account number' ||
             h.includes('código') || h.includes('codigo') || h.includes('code') || h.includes('id') || h.includes('ref')) {
             mapping.accountNumber = index;
             return;
@@ -4837,7 +4912,7 @@ function detectColumnMapping(headers) {
             mapping.ls = index;
             return;
         }
-        
+
         // Si no se encuentra LS explícitamente, asumir que la primera columna es LS
         // (ya que el usuario indica que LS es la primera columna con números como 130, 140)
         if (mapping.ls < 0 && index === 0) {
@@ -4942,18 +5017,18 @@ function extractValue(row, colIndex) {
 function extractLSValueFromRow(row, colIndex) {
     if (colIndex >= 0 && row[colIndex]) {
         let value = row[colIndex];
-        
+
         // Si es un número, convertirlo a texto
         if (typeof value === 'number') {
             value = value.toString();
         }
-        
+
         // Limpiar espacios y caracteres extraños
         value = value.toString().trim();
-        
+
         // Eliminar caracteres no numéricos excepto puntos
         value = value.replace(/[^\d.]/g, '');
-        
+
         return value;
     }
     return '';
@@ -4964,7 +5039,7 @@ function detectFileType(sheets) {
     const hasTrialBalance = sheets.some(s => s.type === 'Trial Balance');
     const hasIncomeStatement = sheets.some(s => s.type === 'Income Statement');
     const hasBalanceSheet = sheets.some(s => s.type === 'Balance Sheet');
-    
+
     if (hasTrialBalance && hasIncomeStatement && hasBalanceSheet) {
         return 'Financial Statements Package';
     } else if (hasTrialBalance) {
@@ -4974,7 +5049,7 @@ function detectFileType(sheets) {
     } else if (hasBalanceSheet) {
         return 'Balance Sheet';
     }
-    
+
     return 'General Data';
 }
 
@@ -4985,7 +5060,7 @@ function analyzeDataQuality(accounts) {
     const withName = accounts.filter(acc => acc.name).length;
     const withZeroBalance = accounts.filter(acc => Math.abs(acc.balance) < 0.01).length;
     const withNegativeBalance = accounts.filter(acc => acc.balance < 0).length;
-    
+
     return {
         completeness: {
             withAccountNumber: (withNumber / total * 100).toFixed(1) + '%',
@@ -5003,21 +5078,21 @@ function analyzeDataQuality(accounts) {
 function calculateDataQualityScore(accounts) {
     let score = 100;
     const total = accounts.length;
-    
+
     // Penalizar datos faltantes
     score -= (accounts.filter(acc => !acc.number).length / total) * 20;
     score -= (accounts.filter(acc => !acc.name).length / total) * 15;
-    
+
     // Penalizar inconsistencias
     score -= (accounts.filter(acc => acc.debit > 0 && acc.credit > 0).length / total) * 25;
-    
+
     return Math.max(0, Math.round(score));
 }
 
 // Generar hallazgos de auditoría
 function generateAuditFindings(accounts, totals) {
     const findings = [];
-    
+
     // Verificar balance
     if (Math.abs(totals.debits - totals.credits) > 0.01) {
         findings.push({
@@ -5028,7 +5103,7 @@ function generateAuditFindings(accounts, totals) {
             recommendation: 'Revisar cálculos y registros contables'
         });
     }
-    
+
     // Detectar cuentas sin número
     const withoutNumber = accounts.filter(acc => !acc.number);
     if (withoutNumber.length > 0) {
@@ -5040,7 +5115,7 @@ function generateAuditFindings(accounts, totals) {
             recommendation: 'Asignar números de cuenta según catálogo contable'
         });
     }
-    
+
     // Detectar valores inusualmente altos
     const highValues = accounts.filter(acc => Math.max(acc.debit, acc.credit) > 10000000);
     if (highValues.length > 0) {
@@ -5052,14 +5127,14 @@ function generateAuditFindings(accounts, totals) {
             recommendation: 'Verificar transacciones de alto valor'
         });
     }
-    
+
     return findings;
 }
 
 // Detectar anomalías
 function detectAnomalies(accounts) {
     const anomalies = [];
-    
+
     // Cuentas con débito y crédito simultáneos
     const bothSides = accounts.filter(acc => acc.debit > 0 && acc.credit > 0);
     if (bothSides.length > 0) {
@@ -5069,7 +5144,7 @@ function detectAnomalies(accounts) {
             description: 'Cuentas con valores en ambas columnas'
         });
     }
-    
+
     // Cuentas con saldos negativos inusuales
     const negativeSaldos = accounts.filter(acc => acc.balance < -1000);
     if (negativeSaldos.length > 0) {
@@ -5079,29 +5154,29 @@ function detectAnomalies(accounts) {
             description: 'Cuentas con saldos deudores negativos significativos'
         });
     }
-    
+
     return anomalies;
 }
 
 // Generar recomendaciones
 function generateRecommendations(analysis) {
     const recommendations = [];
-    
+
     if (!analysis.isBalanced) {
         recommendations.push('Revisar el balance de comprobación para asegurar que débitos = créditos');
     }
-    
+
     if (analysis.dataQuality.score < 80) {
         recommendations.push('Mejorar la calidad de los datos: completar números y nombres de cuentas');
     }
-    
+
     if (analysis.statistics.zeroBalanceAccounts > analysis.statistics.totalAccounts * 0.1) {
         recommendations.push('Revisar cuentas con saldo cero - podrían ser innecesarias');
     }
-    
+
     recommendations.push('Considerar realizar análisis de tendencia para detectar variaciones inusuales');
     recommendations.push('Documentar los hallazgos de auditoría para seguimiento');
-    
+
     return recommendations;
 }
 
@@ -5110,7 +5185,7 @@ function analyzeSheetQuality(dataRows) {
     const totalRows = dataRows.length;
     const emptyRows = dataRows.filter(row => !row || row.every(cell => !cell)).length;
     const validRows = totalRows - emptyRows;
-    
+
     return {
         totalRows,
         emptyRows,
@@ -5124,7 +5199,7 @@ app.post('/api/excel/save-accounts', async (req, res) => {
     try {
         const { accounts, totalDebits, totalCredits, fileName } = req.body;
         const userId = getAuthenticatedUserId(req);
-        
+
         if (!accounts || !Array.isArray(accounts)) {
             return res.status(400).json({ success: false, error: 'Datos de cuentas inválidos' });
         }
@@ -5198,7 +5273,7 @@ app.post('/api/excel/save-accounts', async (req, res) => {
 app.post('/api/excel/save-classifications', async (req, res) => {
     try {
         const { classifications, accounts, datasetId } = req.body;
-        
+
         if (!classifications || !accounts) {
             return res.status(400).json({ success: false, error: 'Datos de clasificación inválidos' });
         }
@@ -5208,7 +5283,7 @@ app.post('/api/excel/save-classifications', async (req, res) => {
         Object.keys(classifications).forEach(accountIndex => {
             const account = accounts[accountIndex];
             const classification = classifications[accountIndex];
-            
+
             updates.push({
                 id: account.id, // Asumiendo que tenemos el ID
                 grupo_financiero: classification,
@@ -5227,7 +5302,7 @@ app.post('/api/excel/save-classifications', async (req, res) => {
 
         // Generar estados financieros
         const financialStatements = generateFinancialStatements(accounts, classifications);
-        
+
         // Guardar estados financieros
         const { data: savedStatements, error: statementsError } = await supabase
             .from('estados_financieros')
@@ -5262,7 +5337,7 @@ function generateFinancialStatements(accounts, classifications) {
         pasivo: { accounts: [], total: 0 },
         patrimonio: { accounts: [], total: 0 }
     };
-    
+
     const incomeStatement = {
         ingresos: { accounts: [], total: 0 },
         gastos: { accounts: [], total: 0 }
@@ -5271,7 +5346,7 @@ function generateFinancialStatements(accounts, classifications) {
     accounts.forEach((account, index) => {
         const classification = classifications[index];
         const balance = account.currentYearDebit - account.currentYearCredit;
-        
+
         if (classification === 'activo' || classification === 'pasivo' || classification === 'patrimonio') {
             balanceSheet[classification].accounts.push({
                 ...account,
@@ -5279,10 +5354,10 @@ function generateFinancialStatements(accounts, classifications) {
             });
             balanceSheet[classification].total += Math.abs(balance);
         } else if (classification === 'ingresos' || classification === 'gastos') {
-            const result = classification === 'ingresos' ? 
+            const result = classification === 'ingresos' ?
                 account.currentYearCredit - account.currentYearDebit :
                 account.currentYearDebit - account.currentYearCredit;
-            
+
             incomeStatement[classification].accounts.push({
                 ...account,
                 result: Math.abs(result)
@@ -5299,17 +5374,17 @@ app.get('/api/excel/datasets', async (req, res) => {
     try {
         const userId = getAuthenticatedUserId(req);
         const { entity_id, commitment_id } = req.query;
-        
+
         console.log('🔍🔍🔍 DIAGNÓSTICO /api/excel/datasets:');
         console.log('  userId:', userId);
         console.log('  entity_id:', entity_id);
         console.log('  commitment_id:', commitment_id);
-        
+
         if (!userId) {
             console.error('❌ ERROR: userId es null/undefined');
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         // Primero obtener los conjuntos de datos
         console.log('🔍 Consultando conjuntos_datos...');
         let query = supabase
@@ -5358,20 +5433,20 @@ app.get('/api/excel/datasets', async (req, res) => {
         if (datasets && datasets.length > 0) {
             // Obtener IDs únicos de usuarios desde user_id (importado_por está vacío)
             const userIds = [...new Set(datasets.map(d => d.user_id).filter(Boolean))];
-            
+
             console.log('👤 IDs de usuarios encontrados:', userIds);
-            
+
             if (userIds.length > 0) {
                 // Obtener usuarios desde la tabla users - intentar con full_name específicamente
                 let users = null;
                 let usersError = null;
-                
+
                 // Opción 1: Intentar con raw_user_meta_data y full_name
                 const { data: users1, error: error1 } = await supabase
                     .from('users')
                     .select('id, email, raw_user_meta_data, full_name')
                     .in('id', userIds);
-                
+
                 if (!error1 && users1) {
                     users = users1;
                     console.log('✅ Usuarios encontrados con raw_user_meta_data');
@@ -5382,7 +5457,7 @@ app.get('/api/excel/datasets', async (req, res) => {
                         .from('users')
                         .select('id, email, full_name')
                         .in('id', userIds);
-                    
+
                     if (!error2 && users2) {
                         users = users2;
                         console.log('✅ Usuarios encontrados con full_name');
@@ -5390,11 +5465,11 @@ app.get('/api/excel/datasets', async (req, res) => {
                         console.log('❌ Error con full_name, usando solo email...');
                         // Opción 3: Último fallback - solo email
                         const { data: users3, error: error3 } = await supabase
-                                .from('users')
-                                .select('id, email')
-                                .in('id', userIds);
-                            
-                            if (!error3 && users3) {
+                            .from('users')
+                            .select('id, email')
+                            .in('id', userIds);
+
+                        if (!error3 && users3) {
                             users = users3;
                             console.log('✅ Usuarios encontrados con email únicamente');
                         } else {
@@ -5402,7 +5477,7 @@ app.get('/api/excel/datasets', async (req, res) => {
                         }
                     }
                 }
-                
+
                 console.log('🔍 Usuarios encontrados:', users?.length || 0);
                 if (users) {
                     console.log('👤 Primer usuario completo:', users[0]);
@@ -5414,13 +5489,13 @@ app.get('/api/excel/datasets', async (req, res) => {
                         raw_user_meta_data: users[0].raw_user_meta_data
                     });
                 }
-                
+
                 if (!usersError && users) {
                     // Crear mapa de usuarios para lookup rápido
                     const userMap = users.reduce((map, user) => {
                         // Extraer nombre desde múltiples campos en orden de preferencia
                         let userName = user.email || 'Usuario';
-                        
+
                         // 1. Priorizar full_name sobre todo
                         if (user.full_name) {
                             userName = user.full_name;
@@ -5429,8 +5504,8 @@ app.get('/api/excel/datasets', async (req, res) => {
                         // 2. Intentar desde raw_user_meta_data (JSON)
                         else if (user.raw_user_meta_data) {
                             try {
-                                const metaData = typeof user.raw_user_meta_data === 'string' 
-                                    ? JSON.parse(user.raw_user_meta_data) 
+                                const metaData = typeof user.raw_user_meta_data === 'string'
+                                    ? JSON.parse(user.raw_user_meta_data)
                                     : user.raw_user_meta_data;
                                 userName = metaData.name || metaData.nombre || metaData.display_name || metaData.full_name || user.email || 'Usuario';
                                 console.log(`📛 Nombre desde raw_user_meta_data: ${userName}`);
@@ -5444,7 +5519,7 @@ app.get('/api/excel/datasets', async (req, res) => {
                             userName = emailName.charAt(0).toUpperCase() + emailName.slice(1);
                             console.log(`📛 Nombre desde email: ${userName}`);
                         }
-                        
+
                         map[user.id] = {
                             ...user,
                             name: userName,
@@ -5452,7 +5527,7 @@ app.get('/api/excel/datasets', async (req, res) => {
                         };
                         return map;
                     }, {});
-                    
+
                     // Agregar información del usuario a cada dataset usando user_id
                     datasets.forEach(dataset => {
                         if (dataset.user_id && userMap[dataset.user_id]) {
@@ -5593,13 +5668,13 @@ app.delete('/api/conjuntos/:id', requireDestructive, async (req, res) => {
     try {
         const datasetId = req.params.id;
         const userId = getAuthenticatedUserId(req);
-        
+
         if (!datasetId) {
             return res.status(400).json({ success: false, error: 'ID del dataset es requerido' });
         }
-        
+
         console.log(`🗑️ Eliminando dataset ${datasetId} para usuario ${userId}`);
-        
+
         // 1. Verificar que el dataset exista y pertenezca al usuario
         const { data: dataset, error: datasetError } = await supabase
             .from('conjuntos_datos')
@@ -5607,11 +5682,11 @@ app.delete('/api/conjuntos/:id', requireDestructive, async (req, res) => {
             .eq('id', datasetId)
             .eq('user_id', userId)
             .single();
-            
+
         if (datasetError || !dataset) {
             return res.status(404).json({ success: false, error: 'Dataset no encontrado o no pertenece al usuario' });
         }
-        
+
         // Eliminar el dataset y todas sus dependencias en orden de FK
         const cascadeResult = await deleteDatasetCascade(datasetId);
         console.log(`🗑️ Cuentas contables eliminadas: ${cascadeResult.cuentasEliminadas || 0}`);
@@ -5629,16 +5704,16 @@ app.delete('/api/conjuntos/:id', requireDestructive, async (req, res) => {
         }
 
         console.log(`✅ Dataset ${datasetId} eliminado completamente`);
-        
+
         // Limpiar cache de cuentas en memoria para este usuario
         const cacheKey = `accounts_${userId}`;
         if (accountsCache.has(cacheKey)) {
             accountsCache.delete(cacheKey);
             console.log(`🗑️ Cache de cuentas eliminado al borrar dataset para usuario: ${userId}`);
         }
-        
-        res.json({ 
-            success: true, 
+
+        res.json({
+            success: true,
             message: 'Dataset eliminado exitosamente',
             deletedDataset: {
                 id: dataset.id,
@@ -5646,12 +5721,12 @@ app.delete('/api/conjuntos/:id', requireDestructive, async (req, res) => {
                 archivo_original: dataset.archivo_original
             }
         });
-        
+
     } catch (error) {
         console.error('Error eliminando dataset:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: error.message || 'Error eliminando dataset' 
+        res.status(500).json({
+            success: false,
+            error: error.message || 'Error eliminando dataset'
         });
     }
 });
@@ -5663,13 +5738,13 @@ app.post('/api/excel/process-temp', upload.array('files', 5), async (req, res) =
         const userId = getAuthenticatedUserId(req);
         const entityId = req.headers['entity-id'];
         const commitmentId = req.headers['commitment-id'];
-        
+
         console.log('📡 Temp process request - Files:', files.length, 'User ID:', userId, 'Entity ID:', entityId, 'Commitment ID:', commitmentId);
-        
+
         if (files.length === 0) {
             return res.status(400).json({ success: false, error: 'No se subieron archivos' });
         }
-        
+
         if (!userId) {
             console.error('❌ Process - No user ID provided in headers');
             return res.status(401).json({ success: false, error: 'Usuario no autenticado. Se requiere una sesión válida.' });
@@ -5679,9 +5754,9 @@ app.post('/api/excel/process-temp', upload.array('files', 5), async (req, res) =
         const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
         for (const file of files) {
             if (file.size > MAX_FILE_SIZE) {
-                return res.status(400).json({ 
-                    success: false, 
-                    error: `El archivo ${file.originalname} excede el tamaño máximo de 10MB` 
+                return res.status(400).json({
+                    success: false,
+                    error: `El archivo ${file.originalname} excede el tamaño máximo de 10MB`
                 });
             }
         }
@@ -5693,14 +5768,14 @@ app.post('/api/excel/process-temp', upload.array('files', 5), async (req, res) =
         for (const file of files) {
             try {
                 console.log('📄 Procesando archivo temporal:', file.originalname, 'Tamaño:', file.size);
-                
+
                 if (!file.buffer) {
                     throw new Error('No se pudo leer el contenido del archivo');
                 }
 
                 const workbook = xlsx.read(file.buffer, { type: 'buffer' });
                 const sheetNames = workbook.SheetNames;
-                
+
                 if (sheetNames.length === 0) {
                     return res.status(400).json({ success: false, error: 'El archivo Excel no contiene hojas' });
                 }
@@ -5712,19 +5787,19 @@ app.post('/api/excel/process-temp', upload.array('files', 5), async (req, res) =
                 for (const sheetName of sheetNames) {
                     const sheet = workbook.Sheets[sheetName];
                     const jsonData = xlsx.utils.sheet_to_json(sheet, { header: 1 });
-                    
+
                     if (jsonData.length > 0) {
                         const columns = jsonData[0] || [];
                         const dataRows = jsonData.slice(1).filter(row => row && row.some(cell => cell !== null && cell !== ''));
-                        
+
                         // Validar límite de filas
                         if (dataRows.length > MAX_ROWS) {
-                            return res.status(400).json({ 
-                                success: false, 
-                                error: `La hoja "${sheetName}" tiene ${dataRows.length} filas. El máximo permitido es ${MAX_ROWS}` 
+                            return res.status(400).json({
+                                success: false,
+                                error: `La hoja "${sheetName}" tiene ${dataRows.length} filas. El máximo permitido es ${MAX_ROWS}`
                             });
                         }
-                        
+
                         sheetsData.push({
                             sheetName: sheetName,
                             columns: columns,
@@ -5732,7 +5807,7 @@ app.post('/api/excel/process-temp', upload.array('files', 5), async (req, res) =
                             rows: dataRows.length,
                             columnsCount: columns.length
                         });
-                        
+
                         totalRows += dataRows.length;
                     }
                 }
@@ -5769,13 +5844,13 @@ app.post('/api/excel/upload', upload.array('files', 5), async (req, res) => {
         const userId = getAuthenticatedUserId(req);
         const entityId = req.body.entity_id || req.headers['entity-id'];
         const commitmentId = req.body.commitment_id || req.headers['commitment-id'];
-        
+
         console.log('📡 Upload request - Files:', files.length, 'User ID:', userId, 'Entity ID:', entityId, 'Commitment ID:', commitmentId);
-        
+
         if (files.length === 0) {
             return res.status(400).json({ success: false, error: 'No se subieron archivos' });
         }
-        
+
         if (!userId) {
             console.error('❌ Upload - No user ID provided in headers');
             return res.status(401).json({ success: false, error: 'Usuario no autenticado. Se requiere una sesión válida.' });
@@ -5810,7 +5885,7 @@ app.post('/api/excel/upload', upload.array('files', 5), async (req, res) => {
             try {
                 const workbook = xlsx.read(file.buffer, { type: 'buffer' });
                 const sheetNames = workbook.SheetNames;
-                
+
                 if (sheetNames.length === 0) {
                     return res.status(400).json({ success: false, error: 'El archivo Excel no contiene hojas' });
                 }
@@ -5822,11 +5897,11 @@ app.post('/api/excel/upload', upload.array('files', 5), async (req, res) => {
                 for (const sheetName of sheetNames) {
                     const sheet = workbook.Sheets[sheetName];
                     const jsonData = xlsx.utils.sheet_to_json(sheet, { header: 1 });
-                    
+
                     if (jsonData.length > 0) {
                         const columns = jsonData[0] || [];
                         const dataRows = jsonData.slice(1).filter(row => row && row.some(cell => cell !== null && cell !== ''));
-                        
+
                         sheetsData.push({
                             sheetName: sheetName,
                             columns: columns,
@@ -5834,7 +5909,7 @@ app.post('/api/excel/upload', upload.array('files', 5), async (req, res) => {
                             rows: dataRows.length,
                             columnsCount: columns.length
                         });
-                        
+
                         totalRows += dataRows.length;
                     }
                 }
@@ -5891,8 +5966,8 @@ app.post('/api/excel/upload', upload.array('files', 5), async (req, res) => {
             }
         }
 
-        res.json({ 
-            success: true, 
+        res.json({
+            success: true,
             message: 'Archivos procesados y guardados correctamente',
             files: processedFiles
         });
@@ -5903,8 +5978,8 @@ app.post('/api/excel/upload', upload.array('files', 5), async (req, res) => {
         console.error('Headers recibidos:', req.headers);
         console.error('Files recibidos:', req.files?.length || 0);
         console.error('User ID:', getAuthenticatedUserId(req));
-        res.status(500).json({ 
-            success: false, 
+        res.status(500).json({
+            success: false,
             error: 'Error interno del servidor',
             details: error.message,
             stack: process.env.NODE_ENV === 'development' ? error.stack : undefined
@@ -5916,25 +5991,25 @@ app.post('/api/excel/upload', upload.array('files', 5), async (req, res) => {
 async function extractAccountsFromExcel(conjunto, mappingData) {
     try {
         console.log('📊 Procesando hoja:', conjunto.nombre);
-        
+
         // Obtener los datos completos del Excel
         const excelData = conjunto.data;
         if (!excelData || !excelData.sheets || excelData.sheets.length === 0) {
             console.error('❌ No hay datos de Excel disponibles');
             return [];
         }
-        
+
         // Obtener la primera hoja (o la hoja principal)
         const firstSheet = excelData.sheets[0];
         const sheetData = firstSheet.data;
-        
+
         if (!sheetData || sheetData.length === 0) {
             console.error('❌ La hoja de Excel está vacía');
             return [];
         }
-        
+
         console.log('📋 Filas totales:', sheetData.length);
-        
+
         const headers = sheetData[0] || [];
         const detectedMapping = detectColumnMapping(headers) || {};
 
@@ -5959,9 +6034,9 @@ async function extractAccountsFromExcel(conjunto, mappingData) {
         if (mapping.currentYear < 0) mapping.currentYear = detectedMapping.currentYear ?? 2;
         if (mapping.previousYear < 0) mapping.previousYear = detectedMapping.previousYear ?? 3;
         if (mapping.ls < 0) mapping.ls = detectedMapping.ls ?? 0; // Por defecto, primera columna como LS
-        
+
         console.log('🗂️ Mapeo de columnas (con fallback):', mapping);
-        
+
         // Determinar si la primera fila es encabezado o datos reales
         const toCleanString = (value) => {
             if (value === null || value === undefined) return '';
@@ -5986,32 +6061,32 @@ async function extractAccountsFromExcel(conjunto, mappingData) {
             const sampleLs = extractLSValueFromRow(dataRows[0], mapping.ls);
             console.log('🔍 Primer LS detectado en dataRows[0]:', sampleLs);
         }
-        
+
         dataRows.forEach((row, index) => {
             // Validar que la fila tenga datos suficientes
             if (!row || row.length <= Math.max(mapping.accountNumber, mapping.accountName)) {
                 return;
             }
-            
+
             const accountNumber = row[mapping.accountNumber];
             const accountName = row[mapping.accountName];
             const currentYearValue = row[mapping.currentYear] || 0;
             const previousYearValue = row[mapping.previousYear] || 0;
             const lsValue = extractLSValueFromRow(row, mapping.ls);
-            
+
             // Validar que tenga número de cuenta y nombre
             if (!accountNumber || !accountName) {
                 return;
             }
-            
+
             // Crear objeto cuenta - Aplicar lógica de Caseware: convertir negativos a positivos
             const currentYearNum = parseFloat(currentYearValue) || 0;
             const previousYearNum = parseFloat(previousYearValue) || 0;
-            
+
             // Logging para mostrar conversiones de negativos a positivos
             const currentYearConverted = Math.abs(currentYearNum);
             const previousYearConverted = Math.abs(previousYearNum);
-            
+
             if (currentYearNum < 0 || previousYearNum < 0) {
                 console.log(`🔄 Conversión Caseware - Cuenta: ${accountNumber}`);
                 if (currentYearNum < 0) {
@@ -6021,7 +6096,7 @@ async function extractAccountsFromExcel(conjunto, mappingData) {
                     console.log(`   Previous Year: ${previousYearNum} → ${previousYearConverted}`);
                 }
             }
-            
+
             const account = {
                 number: accountNumber.toString().trim(),
                 name: accountName.toString().trim(),
@@ -6032,7 +6107,7 @@ async function extractAccountsFromExcel(conjunto, mappingData) {
                 currentYearOriginal: currentYearNum,
                 previousYearOriginal: previousYearNum
             };
-            
+
             // Asignar valores según el tipo de débito/crédito
             if (mapping.currentYearDC === 'debit') {
                 account.debit = account.currentYear;
@@ -6041,7 +6116,7 @@ async function extractAccountsFromExcel(conjunto, mappingData) {
                 account.credit = account.currentYear;
                 account.debit = 0;
             }
-            
+
             if (mapping.previousYearDC === 'debit') {
                 account.previousYearDebit = account.previousYear;
                 account.previousYearCredit = 0;
@@ -6049,14 +6124,14 @@ async function extractAccountsFromExcel(conjunto, mappingData) {
                 account.previousYearCredit = account.previousYear;
                 account.previousYearDebit = 0;
             }
-            
+
             accounts.push(account);
         });
         console.log('🧪 Ejemplo de LS extraídos (primeros 5):', accounts.slice(0, 5).map(a => a.ls));
-        
+
         console.log('✅ Cuentas extraídas exitosamente:', accounts.length);
         return accounts;
-        
+
     } catch (error) {
         console.error('❌ Error extrayendo cuentas del Excel:', error);
         return [];
@@ -6086,19 +6161,19 @@ app.get('/api/accounts/unassigned', async (req, res) => {
         const cacheKey = `accounts_${userId}_${entityId || 'none'}_${commitmentId || 'none'}`;
         const now = Date.now();
         const cacheTimeout = 15 * 60 * 1000; // 15 minutos
-        
+
         console.log('🌐 /api/accounts/unassigned contexto:', {
             userId,
             entityId,
             commitmentId,
             cacheKey
         });
-        
+
         // Verificar cache en memoria primero
         if (accountsCache.has(cacheKey)) {
             const cached = accountsCache.get(cacheKey);
             if (now - cached.timestamp < cacheTimeout) {
-                console.log('📦 Sirviendo cuentas desde cache en memoria (edad:', Math.round((now - cached.timestamp)/60000), 'minutos)');
+                console.log('📦 Sirviendo cuentas desde cache en memoria (edad:', Math.round((now - cached.timestamp) / 60000), 'minutos)');
                 return res.json({
                     success: true,
                     data: cached.data,
@@ -6109,7 +6184,7 @@ app.get('/api/accounts/unassigned', async (req, res) => {
                 accountsCache.delete(cacheKey);
             }
         }
-        
+
         console.log('🌐 Generando cuentas desde base de datos (sin cache)');
 
         // Si no hay contexto (entity_id o commitment_id), devolver array vacío
@@ -6163,12 +6238,12 @@ app.get('/api/accounts/unassigned', async (req, res) => {
                 details: dbError
             });
         }
-        
+
         console.log(`🔍 Encontradas ${dbAccounts.length} cuentas en la base de datos`);
         console.log('🔍 dbAccounts es array:', Array.isArray(dbAccounts));
         console.log('🔍 Primera cuenta (si existe):', dbAccounts?.[0]);
         console.log('🔍 Todas las cuentas:', dbAccounts);
-        
+
         // Deduplicar cuentas por número de cuenta para evitar duplicados.
         // Soporta cuentas manuales antiguas/nuevas que pueden venir en numero_cuenta o code.
         const uniqueAccounts = new Map();
@@ -6178,9 +6253,9 @@ app.get('/api/accounts/unassigned', async (req, res) => {
                 uniqueAccounts.set(accountNumber, account);
             }
         });
-        
+
         console.log(`Cuentas únicas después de deduplicación: ${uniqueAccounts.size}`);
-        
+
         // Transformar las cuentas de la base de datos al formato que espera el frontend
         const accounts = Array.from(uniqueAccounts.values()).map(account => {
             const meta = parseAccountMeta(account.meta);
@@ -6251,20 +6326,20 @@ app.get('/api/accounts/unassigned', async (req, res) => {
             data: accounts,
             timestamp: now
         });
-        
+
         console.log('💾 Cuentas guardadas en cache en memoria para usuario:', userId);
 
-        res.json({ 
-            success: true, 
+        res.json({
+            success: true,
             data: accounts,
             cached: false
         });
-        
+
     } catch (error) {
         console.error('Error en /api/accounts/unassigned:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: 'Error interno del servidor: ' + error.message 
+        res.status(500).json({
+            success: false,
+            error: 'Error interno del servidor: ' + error.message
         });
     }
 });
@@ -6276,22 +6351,22 @@ app.post('/api/accounts/clear-cache', async (req, res) => {
         const entityId = req.headers['entity-id'] || req.body?.entity_id || null;
         const commitmentId = req.headers['commitment-id'] || req.body?.commitment_id || null;
         const cacheKey = `accounts_${userId}_${entityId || 'none'}_${commitmentId || 'none'}`;
-        
+
         if (accountsCache.has(cacheKey)) {
             accountsCache.delete(cacheKey);
             console.log('🗑️ Cache de cuentas eliminado para usuario y contexto:', { userId, entityId, commitmentId });
         }
-        
-        res.json({ 
-            success: true, 
-            message: 'Cache eliminado exitosamente' 
+
+        res.json({
+            success: true,
+            message: 'Cache eliminado exitosamente'
         });
-        
+
     } catch (error) {
         console.error('Error limpiando cache:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: 'Error interno del servidor: ' + error.message 
+        res.status(500).json({
+            success: false,
+            error: 'Error interno del servidor: ' + error.message
         });
     }
 });
@@ -6317,7 +6392,7 @@ app.post('/api/assignments/save', async (req, res) => {
 
         const entityId = req.headers['entity-id'] || req.body.entity_id || null;
         const commitmentId = req.headers['commitment-id'] || req.body.commitment_id || null;
-        
+
         console.log('Parsed data:', {
             datasetId,
             accountId,
@@ -6328,18 +6403,18 @@ app.post('/api/assignments/save', async (req, res) => {
             entityId,
             commitmentId
         });
-        
+
         const userId = req.user.id; // identidad verificada por authenticateToken (no la cabecera user-id)
         console.log('User ID from header:', userId);
-        
+
         if (!userId || !datasetId || !accountId || !groupContentId) {
             console.error('Faltan datos requeridos:', { datasetId, accountId, groupContentId });
-            return res.status(400).json({ 
-                success: false, 
-                error: 'Faltan datos requeridos: datasetId, accountId, groupContentId' 
+            return res.status(400).json({
+                success: false,
+                error: 'Faltan datos requeridos: datasetId, accountId, groupContentId'
             });
         }
-        
+
         // Manejar datasetId de prueba
         let realDatasetId = datasetId;
         if (datasetId === 'test-dataset-id') {
@@ -6350,34 +6425,34 @@ app.post('/api/assignments/save', async (req, res) => {
         // Función para validar y generar UUIDs
         const generateUUID = () => {
             // Generar un UUID v4 válido
-            return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+            return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
                 const r = Math.random() * 16 | 0;
                 const v = c == 'x' ? r : (r & 0x3 | 0x8);
                 return v.toString(16);
             });
         };
-        
+
         const ensureUUID = (id) => {
             if (!id) return generateUUID();
-            
+
             // Si ya parece un UUID válido (formato xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)
             const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
             if (uuidRegex.test(id.toString())) {
                 return id.toString();
             }
-            
+
             // Para IDs de prueba o no UUIDs, generar uno nuevo
             console.log('Generando UUID para ID no válido:', id);
             return generateUUID();
         };
-        
+
         // Asegurar que los IDs que deben ser UUIDs lo sean
         let realAccountId = ensureUUID(accountId);
         let realUserId = ensureUUID(userId);
         // group_content_id y parent_account_id son texto, no UUIDs
         let realGroupContentId = groupContentId || '';
         let realParentAccountId = parentAccountId || null;
-        
+
         console.log('IDs procesados:', {
             original: { accountId, userId, groupContentId, parentAccountId },
             uuids: { realAccountId, realUserId, realGroupContentId, realParentAccountId }
@@ -6386,9 +6461,9 @@ app.post('/api/assignments/save', async (req, res) => {
         // Verificar si la cuenta existe en cuentas_contables, si no, crearla
         const accountCode = meta?.code || accountId;
         const accountName = meta?.name || `Cuenta ${accountCode}`;
-        
+
         console.log('Verificando si la cuenta existe en cuentas_contables:', accountCode);
-        
+
         // Buscar cuenta por código DENTRO del mismo dataset (el código se repite
         // entre datasets; sin este filtro .single() puede devolver la cuenta de
         // otro dataset o fallar con múltiples filas)
@@ -6403,16 +6478,16 @@ app.post('/api/assignments/save', async (req, res) => {
         const existingAccount = Array.isArray(existingAccounts) && existingAccounts.length
             ? existingAccounts[0]
             : null;
-            
+
         if (searchError && searchError.code !== 'PGRST116') {
             console.error('Error buscando cuenta:', searchError);
         }
-        
+
         let finalAccountId = realAccountId;
-        
+
         if (!existingAccount) {
             console.log('Cuenta no encontrada, creando nueva cuenta en cuentas_contables...');
-            
+
             // Crear la cuenta en cuentas_contables
             const { data: newAccount, error: createError } = await supabase
                 .from('cuentas_contables')
@@ -6438,22 +6513,22 @@ app.post('/api/assignments/save', async (req, res) => {
                 })
                 .select()
                 .single();
-                
+
             if (createError) {
                 console.error('Error creando cuenta:', createError);
-                return res.status(500).json({ 
-                    success: false, 
-                    error: `Error creando cuenta: ${createError.message}` 
+                return res.status(500).json({
+                    success: false,
+                    error: `Error creando cuenta: ${createError.message}`
                 });
             }
-            
+
             console.log('Cuenta creada exitosamente:', newAccount);
             finalAccountId = newAccount.id;
         } else {
             console.log('Cuenta existente encontrada:', existingAccount);
             finalAccountId = existingAccount.id;
         }
-        
+
         console.log('Intentando insertar en account_assignments...');
         const insertData = {
             dataset_id: realDatasetId,
@@ -6468,7 +6543,7 @@ app.post('/api/assignments/save', async (req, res) => {
             entity_id: entityId || null,
             commitment_id: commitmentId || null
         };
-        
+
         console.log('Datos a insertar:', insertData);
 
         const { data, error } = await supabase
@@ -6481,29 +6556,29 @@ app.post('/api/assignments/save', async (req, res) => {
 
         if (error) {
             console.error('Error guardando asignación:', error);
-            return res.status(500).json({ 
-                success: false, 
-                error: error.message 
+            return res.status(500).json({
+                success: false,
+                error: error.message
             });
         }
 
         console.log('Assignment saved successfully:', data);
-        
+
         // Marcar la cuenta como clasificada en cuentas_contables
         const { error: updateError } = await supabase
             .from('cuentas_contables')
-            .update({ 
+            .update({
                 clasificado: true,
                 updated_at: new Date().toISOString()
             })
             .eq('id', finalAccountId);
-            
+
         if (updateError) {
             console.warn('Error marcando cuenta como clasificada:', updateError);
         } else {
             console.log('Cuenta marcada como clasificada exitosamente');
         }
-        
+
         res.json({
             success: true,
             assignment: data
@@ -6698,13 +6773,13 @@ app.post('/api/assignments/batch-save', async (req, res) => {
 });
 
 // Guardar nombres personalizados de grupos
-app.post('/api/group-names/save', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'GROUP_NAMES_DENIED', 'Acceso denegado.'), async (req, res) => {
+app.post('/api/group-names/save', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'], 'GROUP_NAMES_DENIED', 'Acceso denegado.'), async (req, res) => {
     try {
         const { datasetId, groupNames } = req.body;
         const userId = req.user.id; // identidad verificada por authenticateToken (no la cabecera user-id)
-        
+
         console.log('Guardando nombres personalizados de grupos:', { datasetId, groupNames, userId });
-        
+
         // Validar datos
         if (!datasetId || !groupNames || !Array.isArray(groupNames)) {
             return res.status(400).json({
@@ -6712,25 +6787,25 @@ app.post('/api/group-names/save', requireRoles(['admin','administrador','program
                 error: 'Datos inválidos'
             });
         }
-        
+
         // Obtener IDs reales
         const realDatasetId = await getRealDatasetId(datasetId);
         const realUserId = await getRealUserId(userId);
-        
+
         if (!realDatasetId || !realUserId) {
             return res.status(400).json({
                 success: false,
                 error: 'Dataset o usuario no válido'
             });
         }
-        
+
         // Eliminar nombres anteriores del mismo dataset
         await supabase
             .from('account_assignments')
             .delete()
             .eq('dataset_id', realDatasetId)
             .in('meta->>type', ['group_name', 'subgroup_name']);
-        
+
         // Insertar nuevos nombres
         const insertData = groupNames.map(groupName => ({
             dataset_id: realDatasetId,
@@ -6745,13 +6820,13 @@ app.post('/api/group-names/save', requireRoles(['admin','administrador','program
                 original_name: groupName.originalName || ''
             }
         }));
-        
+
         if (insertData.length > 0) {
             const { data, error } = await supabase
                 .from('account_assignments')
                 .insert(insertData)
                 .select();
-            
+
             if (error) {
                 console.error('Error guardando nombres de grupos:', error);
                 return res.status(500).json({
@@ -6759,15 +6834,15 @@ app.post('/api/group-names/save', requireRoles(['admin','administrador','program
                     error: error.message
                 });
             }
-            
+
             console.log('Nombres de grupos guardados:', data);
         }
-        
+
         res.json({
             success: true,
             message: `${groupNames.length} nombres de grupos guardados exitosamente`
         });
-        
+
     } catch (error) {
         console.error('Error guardando nombres de grupos:', error);
         res.status(500).json({
@@ -6778,31 +6853,31 @@ app.post('/api/group-names/save', requireRoles(['admin','administrador','program
 });
 
 // Obtener nombres personalizados de grupos
-app.get('/api/group-names/:datasetId', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior','cliente'], 'GROUP_NAMES_DENIED', 'Acceso denegado.'), async (req, res) => {
+app.get('/api/group-names/:datasetId', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior', 'cliente'], 'GROUP_NAMES_DENIED', 'Acceso denegado.'), async (req, res) => {
     try {
         const { datasetId } = req.params;
         const userId = req.user.id; // identidad verificada por authenticateToken (no la cabecera user-id)
-        
+
         console.log('Obteniendo nombres personalizados de grupos:', { datasetId, userId });
-        
+
         // Obtener IDs reales
         const realDatasetId = await getRealDatasetId(datasetId);
         const realUserId = await getRealUserId(userId);
-        
+
         if (!realDatasetId || !realUserId) {
             return res.status(400).json({
                 success: false,
                 error: 'Dataset o usuario no válido'
             });
         }
-        
+
         // Obtener nombres personalizados
         const { data, error } = await supabase
             .from('account_assignments')
             .select('*')
             .eq('dataset_id', realDatasetId)
             .in('meta->>type', ['group_name', 'subgroup_name']);
-        
+
         if (error) {
             console.error('Error obteniendo nombres de grupos:', error);
             return res.status(500).json({
@@ -6810,7 +6885,7 @@ app.get('/api/group-names/:datasetId', requireRoles(['admin','administrador','pr
                 error: error.message
             });
         }
-        
+
         const groupNames = data.map(item => ({
             id: item.group_content_id,
             name: item.meta.custom_name,
@@ -6818,14 +6893,14 @@ app.get('/api/group-names/:datasetId', requireRoles(['admin','administrador','pr
             type: item.meta.type,
             parentId: item.parent_account_id
         }));
-        
+
         console.log('Nombres de grupos obtenidos:', groupNames);
-        
+
         res.json({
             success: true,
             groupNames: groupNames
         });
-        
+
     } catch (error) {
         console.error('Error obteniendo nombres de grupos:', error);
         res.status(500).json({
@@ -6841,29 +6916,29 @@ app.get('/api/assignments/:datasetId', async (req, res) => {
         const { datasetId } = req.params;
         const userId = req.user.id; // identidad verificada por authenticateToken (no la cabecera user-id)
         const { entity_id, commitment_id } = req.query;
-        
+
         console.log('🔍🔍🔍 DIAGNÓSTICO COMPLETO getAssignments:');
         console.log('  datasetId:', datasetId);
         console.log('  userId:', userId);
         console.log('  entity_id:', entity_id);
         console.log('  commitment_id:', commitment_id);
-        
+
         if (!userId) {
             console.error('❌ ERROR: userId es null/undefined');
-            return res.status(400).json({ 
-                success: false, 
-                error: 'userId es requerido' 
+            return res.status(400).json({
+                success: false,
+                error: 'userId es requerido'
             });
         }
-        
+
         if (!datasetId) {
             console.error('❌ ERROR: datasetId es null/undefined');
-            return res.status(400).json({ 
-                success: false, 
-                error: 'datasetId es requerido' 
+            return res.status(400).json({
+                success: false,
+                error: 'datasetId es requerido'
             });
         }
-        
+
         // Construir query base
         let query = supabase
             .from('account_assignments')
@@ -6920,16 +6995,16 @@ app.get('/api/assignments/:datasetId', async (req, res) => {
         }
 
         console.log('✅ Retornando', data?.length || 0, 'asignaciones');
-        res.json({ 
-            success: true, 
-            assignments: data || [] 
+        res.json({
+            success: true,
+            assignments: data || []
         });
 
     } catch (error) {
         console.error('❌ Error obteniendo asignaciones:', error);
         console.error('❌ Stack trace:', error.stack);
-        res.status(500).json({ 
-            success: false, 
+        res.status(500).json({
+            success: false,
             error: 'Error obteniendo asignaciones',
             details: error.message
         });
@@ -6941,7 +7016,7 @@ app.delete('/api/assignments/:assignmentId', requireDestructive, async (req, res
     try {
         const { assignmentId } = req.params;
         const userId = getAuthenticatedUserId(req); // identidad verificada por authenticateToken
-        
+
         const { error } = await supabase
             .from('account_assignments')
             .delete()
@@ -6949,16 +7024,16 @@ app.delete('/api/assignments/:assignmentId', requireDestructive, async (req, res
 
         if (error) throw error;
 
-        res.json({ 
-            success: true, 
-            message: 'Asignación eliminada' 
+        res.json({
+            success: true,
+            message: 'Asignación eliminada'
         });
 
     } catch (error) {
         console.error('Error eliminando asignación:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: 'Error eliminando asignación' 
+        res.status(500).json({
+            success: false,
+            error: 'Error eliminando asignación'
         });
     }
 });
@@ -6970,49 +7045,49 @@ app.delete('/api/assignments/:assignmentId', requireDestructive, async (req, res
 // Guardar ajuste financiero
 app.post('/api/adjustments/save', async (req, res) => {
     try {
-        const { 
+        const {
             id,
-            datasetId, 
-            accountId, 
-            assignmentId, 
-            adjustmentType, 
-            moneda, 
-            monto, 
-            descripcion, 
-            htmlContenido, 
+            datasetId,
+            accountId,
+            assignmentId,
+            adjustmentType,
+            moneda,
+            monto,
+            descripcion,
+            htmlContenido,
             adjuntos,
             meta
         } = req.body;
-        
+
         const userId = req.user.id; // identidad verificada por authenticateToken (no la cabecera user-id)
-        
+
         // Prevenir cacheo para asegurar respuestas frescas
         res.set({
             'Cache-Control': 'no-store, no-cache, must-revalidate, private',
             'Pragma': 'no-cache',
             'Expires': '0'
         });
-        
+
         console.log('🔍 DEBUG saveFinancialAdjustment - REQUEST BODY:', req.body);
         console.log('🔍 DEBUG saveFinancialAdjustment - HEADERS:', req.headers);
-        console.log('🔍 DEBUG saveFinancialAdjustment:', { 
-            id, 
-            datasetId, 
-            userId, 
-            adjustmentType, 
-            moneda, 
+        console.log('🔍 DEBUG saveFinancialAdjustment:', {
+            id,
+            datasetId,
+            userId,
+            adjustmentType,
+            moneda,
             monto,
             descripcion,
             htmlContenido,
             adjuntos,
             meta
         });
-        
+
         if (!userId || !datasetId || !monto) {
             console.log('❌ ERROR: Faltan datos requeridos - userId:', !!userId, 'datasetId:', !!datasetId, 'monto:', !!monto);
-            return res.status(400).json({ 
-                success: false, 
-                error: 'Faltan datos requeridos' 
+            return res.status(400).json({
+                success: false,
+                error: 'Faltan datos requeridos'
             });
         }
 
@@ -7054,9 +7129,9 @@ app.post('/api/adjustments/save', async (req, res) => {
                 .select()
                 .single());
         }
-        
+
         console.log('🔍 DEBUG saveFinancialAdjustment - RESULTADO BD:', { data, error });
-        
+
         if (error) {
             console.error('❌ ERROR EN BASE DE DATOS:', error);
             throw error;
@@ -7064,16 +7139,16 @@ app.post('/api/adjustments/save', async (req, res) => {
 
         if (error) throw error;
 
-        res.json({ 
-            success: true, 
-            adjustment: data 
+        res.json({
+            success: true,
+            adjustment: data
         });
 
     } catch (error) {
         console.error('Error guardando ajuste:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: 'Error guardando ajuste' 
+        res.status(500).json({
+            success: false,
+            error: 'Error guardando ajuste'
         });
     }
 });
@@ -7083,14 +7158,14 @@ app.get('/api/adjustments/:datasetId', async (req, res) => {
     try {
         const { datasetId } = req.params;
         const userId = req.user.id; // identidad verificada por authenticateToken (no la cabecera user-id)
-        
+
         // Prevenir cacheo para asegurar datos frescos
         res.set({
             'Cache-Control': 'no-store, no-cache, must-revalidate, private',
             'Pragma': 'no-cache',
             'Expires': '0'
         });
-        
+
         const { data, error } = await supabase
             .from('ajustes_financieros')
             .select(`
@@ -7103,16 +7178,16 @@ app.get('/api/adjustments/:datasetId', async (req, res) => {
 
         if (error) throw error;
 
-        res.json({ 
-            success: true, 
-            adjustments: data || [] 
+        res.json({
+            success: true,
+            adjustments: data || []
         });
 
     } catch (error) {
         console.error('Error obteniendo ajustes:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: 'Error obteniendo ajustes' 
+        res.status(500).json({
+            success: false,
+            error: 'Error obteniendo ajustes'
         });
     }
 });
@@ -7122,35 +7197,35 @@ app.delete('/api/adjustments/:adjustmentId', requireDestructive, async (req, res
     try {
         const { adjustmentId } = req.params;
         const userId = getAuthenticatedUserId(req); // identidad verificada por authenticateToken
-        
+
         if (!userId) {
-            return res.status(400).json({ 
-                success: false, 
-                error: 'User ID is required' 
+            return res.status(400).json({
+                success: false,
+                error: 'User ID is required'
             });
         }
-        
+
         // Primero verificar que el ajuste exista y obtener su dataset
         const { data: adjustment, error: fetchError } = await supabase
             .from('ajustes_financieros')
             .select('*')
             .eq('id', adjustmentId)
             .single();
-            
+
         if (fetchError) {
             if (fetchError.code === 'PGRST116') {
-                return res.status(404).json({ 
-                    success: false, 
-                    error: 'Adjustment not found' 
+                return res.status(404).json({
+                    success: false,
+                    error: 'Adjustment not found'
                 });
             }
             throw fetchError;
         }
-        
+
         if (!adjustment) {
-            return res.status(404).json({ 
-                success: false, 
-                error: 'Adjustment not found' 
+            return res.status(404).json({
+                success: false,
+                error: 'Adjustment not found'
             });
         }
 
@@ -7160,34 +7235,34 @@ app.delete('/api/adjustments/:adjustmentId', requireDestructive, async (req, res
             .select('id')
             .eq('id', adjustment.dataset_id)
             .single();
-            
+
         if (datasetError || !dataset) {
-            return res.status(404).json({ 
-                success: false, 
-                error: 'Dataset not found' 
+            return res.status(404).json({
+                success: false,
+                error: 'Dataset not found'
             });
         }
-        
+
         // Eliminar el ajuste
         const { error: deleteError } = await supabase
             .from('ajustes_financieros')
             .delete()
             .eq('id', adjustmentId);
-            
+
         if (deleteError) throw deleteError;
-        
+
         console.log(`✅ Ajuste ${adjustmentId} eliminado por usuario ${userId}`);
-        
-        res.json({ 
-            success: true, 
-            message: 'Adjustment deleted successfully' 
+
+        res.json({
+            success: true,
+            message: 'Adjustment deleted successfully'
         });
 
     } catch (error) {
         console.error('Error eliminando ajuste:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: 'Error deleting adjustment' 
+        res.status(500).json({
+            success: false,
+            error: 'Error deleting adjustment'
         });
     }
 });
@@ -7199,21 +7274,21 @@ app.delete('/api/adjustments/:adjustmentId', requireDestructive, async (req, res
 // Guardar observación
 app.post('/api/observations', async (req, res) => {
     try {
-        const { 
-            formId, 
-            classification, 
-            description, 
+        const {
+            formId,
+            classification,
+            description,
             status = 'pendiente',
             userId,
             userEmail,
             entityId = null,
             commitmentId = null
         } = req.body;
-        
+
         if (!formId || !classification || !description || !userId) {
-            return res.status(400).json({ 
-                success: false, 
-                error: 'Faltan datos requeridos' 
+            return res.status(400).json({
+                success: false,
+                error: 'Faltan datos requeridos'
             });
         }
 
@@ -7235,16 +7310,16 @@ app.post('/api/observations', async (req, res) => {
 
         if (error) throw error;
 
-        res.json({ 
-            success: true, 
-            observation: data 
+        res.json({
+            success: true,
+            observation: data
         });
 
     } catch (error) {
         console.error('Error guardando observación:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: 'Error guardando observación' 
+        res.status(500).json({
+            success: false,
+            error: 'Error guardando observación'
         });
     }
 });
@@ -7254,7 +7329,7 @@ app.get('/api/observations/:userId', async (req, res) => {
     try {
         const { userId } = req.params;
         const { entity_id: entityId, commitment_id: commitmentId } = req.query;
-        
+
         let query = supabase
             .from('observaciones')
             .select('*')
@@ -7326,16 +7401,16 @@ app.get('/api/observations/:userId', async (req, res) => {
             console.warn('⚠️ Error enriqueciendo observaciones con títulos de documentos:', joinError);
         }
 
-        res.json({ 
-            success: true, 
-            observations 
+        res.json({
+            success: true,
+            observations
         });
 
     } catch (error) {
         console.error('Error obteniendo observaciones:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: 'Error obteniendo observaciones' 
+        res.status(500).json({
+            success: false,
+            error: 'Error obteniendo observaciones'
         });
     }
 });
@@ -7352,9 +7427,9 @@ app.put('/api/observations/:observationId', async (req, res) => {
         if (classification) updates.classification = classification;
 
         if (Object.keys(updates).length === 1) {
-            return res.status(400).json({ 
-                success: false, 
-                error: 'No se enviaron campos para actualizar' 
+            return res.status(400).json({
+                success: false,
+                error: 'No se enviaron campos para actualizar'
             });
         }
 
@@ -7367,16 +7442,16 @@ app.put('/api/observations/:observationId', async (req, res) => {
 
         if (error) throw error;
 
-        res.json({ 
-            success: true, 
-            observation: data 
+        res.json({
+            success: true,
+            observation: data
         });
 
     } catch (error) {
         console.error('Error actualizando observación:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: 'Error actualizando observación' 
+        res.status(500).json({
+            success: false,
+            error: 'Error actualizando observación'
         });
     }
 });
@@ -7410,15 +7485,15 @@ app.delete('/api/observations/:observationId', async (req, res) => {
 
         if (error) throw error;
 
-        res.json({ 
-            success: true 
+        res.json({
+            success: true
         });
 
     } catch (error) {
         console.error('Error eliminando observación:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: 'Error eliminando observación' 
+        res.status(500).json({
+            success: false,
+            error: 'Error eliminando observación'
         });
     }
 });
@@ -7626,7 +7701,7 @@ app.post('/api/financial-groups-results/save', async (req, res) => {
     try {
         const { datasetId, results, status, entityId, commitmentId } = req.body;
         const userId = req.user.id; // identidad verificada por authenticateToken (no la cabecera user-id)
-        
+
         console.log('🔍🔍🔍 DIAGNÓSTICO COMPLETO EN SERVIDOR saveFinancialGroupsResults:');
         console.log('  userId:', userId);
         console.log('  datasetId:', datasetId);
@@ -7635,29 +7710,29 @@ app.post('/api/financial-groups-results/save', async (req, res) => {
         console.log('  entityId:', entityId);
         console.log('  commitmentId:', commitmentId);
         console.log('  hasResults:', !!results);
-        
+
         // Verificar datos requeridos
         if (!userId) {
             console.error('❌ ERROR CRÍTICO: userId es null/undefined en el servidor');
-            return res.status(400).json({ 
-                success: false, 
-                error: 'userId es requerido' 
+            return res.status(400).json({
+                success: false,
+                error: 'userId es requerido'
             });
         }
-        
+
         if (!datasetId) {
             console.error('❌ ERROR CRÍTICO: datasetId es null/undefined en el servidor');
-            return res.status(400).json({ 
-                success: false, 
-                error: 'datasetId es requerido' 
+            return res.status(400).json({
+                success: false,
+                error: 'datasetId es requerido'
             });
         }
-        
+
         if (!results || results.length === 0) {
             console.error('❌ ERROR CRÍTICO: results está vacío o es null en el servidor');
-            return res.status(400).json({ 
-                success: false, 
-                error: 'results es requerido y no puede estar vacío' 
+            return res.status(400).json({
+                success: false,
+                error: 'results es requerido y no puede estar vacío'
             });
         }
 
@@ -7697,17 +7772,17 @@ app.post('/api/financial-groups-results/save', async (req, res) => {
                 finalPrevious: row.finalPrevious
             });
         });
-        
+
         // Verificar si todos los valores son 0
-        const allZeros = normalizedResults.every(row => 
+        const allZeros = normalizedResults.every(row =>
             (row.preliminary === 0 || row.preliminary === undefined || row.preliminary === null) &&
             (row.adjustments === 0 || row.adjustments === undefined || row.adjustments === null) &&
             (row.finalCurrent === 0 || row.finalCurrent === undefined || row.finalCurrent === null) &&
             (row.finalPrevious === 0 || row.finalPrevious === undefined || row.finalPrevious === null)
         );
-        
+
         console.log('🔍 ¿Todos los valores son 0?', allZeros);
-        
+
         if (allZeros) {
             console.warn('⚠️ ADVERTENCIA: Todos los valores de grupos financieros son 0');
         }
@@ -7720,7 +7795,7 @@ app.post('/api/financial-groups-results/save', async (req, res) => {
                 dataset_id: datasetId,
                 user_id: userId,
                 generated_at: new Date().toISOString(),
-                meta: { 
+                meta: {
                     totalRows: normalizedResults.length,
                     generatedAt: new Date().toISOString(),
                     status: status || 'completed',
@@ -7742,11 +7817,11 @@ app.post('/api/financial-groups-results/save', async (req, res) => {
 
         // VALIDACIÓN Y FILTRADO ANTES DE GUARDAR
         console.log('🔍 Aplicando filtrado a grupos financieros...');
-        
+
         const filteredResults = normalizedResults.filter((result, index) => {
             // Guardar todos los grupos con nombre, incluso si tienen valor 0 o nombre con prefijo '-'
             const shouldKeep = result.accountName && result.accountName.trim() !== '';
-            
+
             // Log para primeras 5 filas
             if (index < 5) {
                 console.log(`🔍 Filtro grupo ${index}:`, {
@@ -7759,47 +7834,47 @@ app.post('/api/financial-groups-results/save', async (req, res) => {
                     shouldKeep
                 });
             }
-            
+
             return shouldKeep;
         });
-        
+
         console.log(`🔍 Filtrado de grupos: ${filteredResults.length} de ${normalizedResults.length} grupos pasaron el filtro`);
-        
+
         // Función de conversión segura para números
         function safeConvertNumber(value) {
             if (value === null || value === undefined || value === '') {
                 return 0;
             }
-            
+
             if (typeof value === 'number' && Number.isFinite(value)) {
                 return value;
             }
-            
+
             const stringValue = String(value).trim();
-            
+
             // Manejar paréntesis (valores negativos)
             if (stringValue.startsWith('(') && stringValue.endsWith(')')) {
                 const innerValue = stringValue.slice(1, -1).trim();
                 const converted = safeConvertNumber(innerValue);
                 return -Math.abs(converted);
             }
-            
+
             // Remover comas y símbolos
             let cleanValue = stringValue.replace(/,/g, '').replace(/[$€£¥]/g, '');
-            
+
             // Manejar signos
             const isNegative = cleanValue.startsWith('-') || cleanValue.endsWith('-');
             cleanValue = cleanValue.replace(/^-|-$/g, '');
-            
+
             const parsed = parseFloat(cleanValue);
-            
+
             if (Number.isFinite(parsed) && !isNaN(parsed)) {
                 return isNegative ? -Math.abs(parsed) : parsed;
             }
-            
+
             return 0;
         }
-        
+
         // Actualizar el snapshot para incluir los grupos financieros filtrados y limpios
         const updatedMeta = {
             ...snapshot.meta,
@@ -7839,8 +7914,8 @@ app.post('/api/financial-groups-results/save', async (req, res) => {
             firstGroup: updatedMeta.groups[0]
         });
 
-        res.json({ 
-            success: true, 
+        res.json({
+            success: true,
             snapshot: updatedSnapshot,
             groupsCount: updatedMeta.groups.length
         });
@@ -7848,8 +7923,8 @@ app.post('/api/financial-groups-results/save', async (req, res) => {
     } catch (error) {
         console.error('❌ Error guardando resultados de grupos financieros:', error);
         console.error('❌ Stack trace:', error.stack);
-        res.status(500).json({ 
-            success: false, 
+        res.status(500).json({
+            success: false,
             error: 'Error guardando resultados de grupos financieros',
             details: error.message
         });
@@ -7866,24 +7941,24 @@ app.get('/api/verify-database-data', requireAdmin, async (req, res) => {
             supabase.from('ajustes_financieros').select('*', { count: 'exact', head: true }),
             supabase.from('ledger_integrity_runs').select('*', { count: 'exact', head: true })
         ]);
-        
+
         // Obtener últimos registros
         const [latestConjuntos, latestAssignments, latestAdjustments] = await Promise.all([
             supabase.from('conjuntos_datos').select('archivo_original, created_at').order('created_at', { ascending: false }).limit(1),
             supabase.from('account_assignments').select('*').order('created_at', { ascending: false }).limit(3),
             supabase.from('ajustes_financieros').select('*').order('created_at', { ascending: false }).limit(3)
         ]);
-        
+
         // Verificar errores
         if (conjuntosResult.error) throw conjuntosResult.error;
         if (assignmentsResult.error) throw assignmentsResult.error;
         if (adjustmentsResult.error) throw adjustmentsResult.error;
         if (ledgerResult.error) throw ledgerResult.error;
-        
+
         if (latestConjuntos.error) throw latestConjuntos.error;
         if (latestAssignments.error) throw latestAssignments.error;
         if (latestAdjustments.error) throw latestAdjustments.error;
-        
+
         res.json({
             success: true,
             data: {
@@ -7904,12 +7979,12 @@ app.get('/api/verify-database-data', requireAdmin, async (req, res) => {
                 timestamp: new Date().toISOString()
             }
         });
-        
+
     } catch (error) {
         console.error('Error verificando datos:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: error.message || 'Error verificando datos' 
+        res.status(500).json({
+            success: false,
+            error: error.message || 'Error verificando datos'
         });
     }
 });
@@ -7931,12 +8006,12 @@ app.get('/api/debug/datasets', requireAdmin, async (req, res) => {
             success: true,
             data: datasets || []
         });
-        
+
     } catch (error) {
         console.error('Error en debug datasets:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: error.message 
+        res.status(500).json({
+            success: false,
+            error: error.message
         });
     }
 });
@@ -7945,30 +8020,30 @@ app.get('/api/debug/datasets', requireAdmin, async (req, res) => {
 app.get('/api/debug/tables', requireAdmin, async (req, res) => {
     try {
         const tableName = req.query.table || 'conjuntos_datos';
-        
+
         const { data, error } = await supabase
             .from(tableName)
             .select('*')
             .limit(1);
-        
+
         if (error) {
             return res.json({ success: false, error: error.message, table: tableName });
         }
-        
+
         if (data && data.length > 0) {
             const columns = Object.keys(data[0]);
-            res.json({ 
-                success: true, 
+            res.json({
+                success: true,
                 table: tableName,
                 columns: columns,
-                sampleRow: data[0] 
+                sampleRow: data[0]
             });
         } else {
-            res.json({ 
-                success: true, 
+            res.json({
+                success: true,
                 table: tableName,
                 message: 'No data found',
-                columns: [] 
+                columns: []
             });
         }
     } catch (error) {
@@ -7985,16 +8060,16 @@ app.post('/api/financial-groups/save', async (req, res) => {
     try {
         const { datasetId, groupId, name, type, parentLabel, value, meta } = req.body;
         const userId = req.user.id; // identidad verificada por authenticateToken (no la cabecera user-id)
-        
+
         if (!datasetId || !groupId || !name) {
-            return res.status(400).json({ 
-                success: false, 
-                error: 'Faltan datos requeridos: datasetId, groupId, name' 
+            return res.status(400).json({
+                success: false,
+                error: 'Faltan datos requeridos: datasetId, groupId, name'
             });
         }
-        
+
         console.log('Guardando grupo financiero:', { datasetId, groupId, name, userId });
-        
+
         // Crear un snapshot para este grupo si no existe uno reciente
         const { data: existingSnapshot, error: existingError } = await supabase
             .from('financial_group_snapshots')
@@ -8003,7 +8078,7 @@ app.post('/api/financial-groups/save', async (req, res) => {
             .order('generated_at', { ascending: false })
             .limit(1)
             .single();
-        
+
         let targetSnapshot;
         if (existingError || !existingSnapshot) {
             // Crear nuevo snapshot
@@ -8016,13 +8091,13 @@ app.post('/api/financial-groups/save', async (req, res) => {
                 })
                 .select()
                 .single();
-            
+
             if (newError) throw newError;
             targetSnapshot = newSnapshot;
         } else {
             targetSnapshot = existingSnapshot;
         }
-        
+
         // Insertar en financial_group_rows
         const { data, error } = await supabase
             .from('financial_group_rows')
@@ -8042,26 +8117,26 @@ app.post('/api/financial-groups/save', async (req, res) => {
             })
             .select()
             .single();
-        
+
         if (error) {
             console.error('Error guardando grupo financiero:', error);
-            return res.status(500).json({ 
-                success: false, 
-                error: error.message 
+            return res.status(500).json({
+                success: false,
+                error: error.message
             });
         }
-        
+
         console.log('Grupo financiero guardado exitosamente:', data);
-        res.json({ 
-            success: true, 
-            group: data 
+        res.json({
+            success: true,
+            group: data
         });
-        
+
     } catch (error) {
         console.error('Error en endpoint de grupos financieros:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: 'Error guardando grupo financiero' 
+        res.status(500).json({
+            success: false,
+            error: 'Error guardando grupo financiero'
         });
     }
 });
@@ -8071,20 +8146,20 @@ app.get('/api/financial-groups/:datasetId', async (req, res) => {
     try {
         const { datasetId } = req.params;
         const userId = req.user.id; // identidad verificada por authenticateToken (no la cabecera user-id)
-        
+
         console.log('🔍 DEBUG getFinancialGroups:', { datasetId, userId });
-        
+
         // Primero, verificar si hay snapshots para este dataset
         const { data: allSnapshots, error: allError } = await supabase
             .from('financial_group_snapshots')
             .select('*')
             .eq('dataset_id', datasetId);
-            
+
         console.log('🔍 Todos los snapshots del usuario:', allSnapshots?.length || 0);
         if (allSnapshots && allSnapshots.length > 0) {
             console.log('🔍 IDs de datasets con snapshots:', allSnapshots.map(s => s.dataset_id));
         }
-        
+
         // Obtener el snapshot más reciente para este dataset
         const { data: snapshot, error: snapshotError } = await supabase
             .from('financial_group_snapshots')
@@ -8093,21 +8168,21 @@ app.get('/api/financial-groups/:datasetId', async (req, res) => {
             .order('generated_at', { ascending: false })
             .limit(1)
             .single();
-            
+
         if (snapshotError || !snapshot) {
             console.log('🔍 No se encontró snapshot para dataset:', datasetId, 'Error:', snapshotError);
             console.log('🔍 Buscando snapshots con dataset_id similar...');
-            
+
             // Buscar snapshots que puedan coincidir parcialmente
             const { data: similarSnapshots } = await supabase
                 .from('financial_group_snapshots')
                 .select('*')
                 .ilike('dataset_id', `%${datasetId}%`);
-                
+
             console.log('🔍 Snapshots similares encontrados:', similarSnapshots?.length || 0);
-            
-            return res.json({ 
-                success: true, 
+
+            return res.json({
+                success: true,
                 groups: [],
                 debug: {
                     datasetId,
@@ -8117,10 +8192,10 @@ app.get('/api/financial-groups/:datasetId', async (req, res) => {
                 }
             });
         }
-        
+
         // Extraer los datos de grupos financieros desde el campo meta del snapshot
         const groupsData = snapshot.meta?.groups || [];
-        
+
         console.log('✅ Grupos financieros retornados desde snapshot meta:', groupsData.length);
         console.log('🔍 Estructura del snapshot:', {
             id: snapshot.id,
@@ -8131,17 +8206,17 @@ app.get('/api/financial-groups/:datasetId', async (req, res) => {
             metaKeys: snapshot.meta ? Object.keys(snapshot.meta) : [],
             groupsCount: groupsData.length
         });
-        
-        res.json({ 
-            success: true, 
-            groups: groupsData 
+
+        res.json({
+            success: true,
+            groups: groupsData
         });
-        
+
     } catch (error) {
         console.error('Error en endpoint de grupos financieros:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: 'Error obteniendo grupos financieros' 
+        res.status(500).json({
+            success: false,
+            error: 'Error obteniendo grupos financieros'
         });
     }
 });
@@ -8249,9 +8324,9 @@ app.get('/api/assignments/:datasetId', async (req, res) => {
     try {
         const { datasetId } = req.params;
         const userId = req.user.id; // identidad verificada por authenticateToken (no la cabecera user-id)
-        
+
         console.log('Loading assignments for dataset:', datasetId, 'user:', userId);
-        
+
         // Paginar: Supabase/PostgREST limita cada respuesta a ~1000 filas (max-rows)
         const PAGE_SIZE = 1000;
         const baseQuery = supabase
@@ -8276,10 +8351,10 @@ app.get('/api/assignments/:datasetId', async (req, res) => {
             console.error('Error loading assignments:', error);
             return res.status(500).json({ success: false, error: error.message });
         }
-        
+
         console.log('Assignments loaded:', data?.length || 0);
         res.json({ success: true, assignments: data || [] });
-        
+
     } catch (error) {
         console.error('Error in assignments endpoint:', error);
         res.status(500).json({ success: false, error: error.message });
@@ -8290,22 +8365,22 @@ app.get('/api/assignments/:datasetId', async (req, res) => {
 app.get('/api/catalog-accounts', async (req, res) => {
     try {
         console.log('Loading catalog accounts...');
-        
+
         const { data, error } = await supabase
             .from('cuentas_contables')
             .select('*')
             .eq('is_active', true)
             .order('level', { ascending: true })
             .order('code', { ascending: true });
-        
+
         if (error) {
             console.error('Error loading catalog accounts:', error);
             return res.status(500).json({ success: false, error: error.message });
         }
-        
+
         console.log('Catalog accounts loaded:', data?.length || 0);
         res.json({ success: true, accounts: data || [] });
-        
+
     } catch (error) {
         console.error('Error in catalog accounts endpoint:', error);
         res.status(500).json({ success: false, error: error.message });
@@ -8321,16 +8396,16 @@ app.get('/api/accounts/by-code/:code', async (req, res) => {
         const { code } = req.params;
         const userId = req.user.id; // identidad verificada por authenticateToken (no la cabecera user-id)
         const datasetId = req.headers['dataset-id'];
-        
+
         if (!code || !userId) {
             return res.status(400).json({
                 success: false,
                 error: 'Se requiere code y una sesión autenticada'
             });
         }
-        
+
         console.log('Getting account by code:', code, 'user:', userId, 'dataset:', datasetId);
-        
+
         // Buscar en cuentas_contables como hace /api/accounts/unassigned
         let query;
         if (datasetId) {
@@ -8350,19 +8425,19 @@ app.get('/api/accounts/by-code/:code', async (req, res) => {
                 .order('fecha_importacion', { ascending: false })
                 .limit(1);
         }
-        
+
         const { data: conjuntoData, error: conjuntoError } = await query;
-        
+
         if (conjuntoError || !conjuntoData || conjuntoData.length === 0) {
             console.error('Error obteniendo datos del dataset:', conjuntoError);
-            return res.status(404).json({ 
-                success: false, 
-                error: 'No se encontraron datos del dataset' 
+            return res.status(404).json({
+                success: false,
+                error: 'No se encontraron datos del dataset'
             });
         }
 
         const conjunto = Array.isArray(conjuntoData) ? conjuntoData[0] : conjuntoData;
-        
+
         // Obtener cuentas desde la base de datos con sus UUIDs reales (como /api/accounts/unassigned)
         console.log('Obteniendo cuenta desde cuentas_contables...');
         let { data: dbAccounts, error: dbError } = await supabase
@@ -8374,24 +8449,24 @@ app.get('/api/accounts/by-code/:code', async (req, res) => {
 
         if (dbError || !dbAccounts) {
             console.error('Cuenta no encontrada en cuentas_contables:', dbError);
-            return res.status(404).json({ 
-                success: false, 
-                error: 'Cuenta no encontrada' 
+            return res.status(404).json({
+                success: false,
+                error: 'Cuenta no encontrada'
             });
         }
-        
+
         console.log('Account found in cuentas_contables:', dbAccounts);
-        
-        res.json({ 
-            success: true, 
-            data: dbAccounts 
+
+        res.json({
+            success: true,
+            data: dbAccounts
         });
-        
+
     } catch (error) {
         console.error('Error en endpoint de cuenta por código:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: 'Error obteniendo cuenta por código' 
+        res.status(500).json({
+            success: false,
+            error: 'Error obteniendo cuenta por código'
         });
     }
 });
@@ -8401,7 +8476,7 @@ app.post('/api/accounts/save', async (req, res) => {
     try {
         const { datasetId, code, name, value, currentYearValue, previousYearValue, debit, credit, meta } = req.body;
         const userId = req.user.id; // identidad verificada por authenticateToken (no la cabecera user-id)
-        
+
         if (!datasetId || !code || !name) {
             return res.status(400).json({
                 success: false,
@@ -8443,26 +8518,26 @@ app.post('/api/accounts/save', async (req, res) => {
             })
             .select()
             .single();
-        
+
         if (error) {
             console.error('Error guardando cuenta contable:', error);
-            return res.status(500).json({ 
-                success: false, 
-                error: error.message 
+            return res.status(500).json({
+                success: false,
+                error: error.message
             });
         }
-        
+
         console.log('Cuenta contable guardada exitosamente:', data);
-        res.json({ 
-            success: true, 
-            account: data 
+        res.json({
+            success: true,
+            account: data
         });
-        
+
     } catch (error) {
         console.error('Error en endpoint de cuentas contables:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: 'Error guardando cuenta contable' 
+        res.status(500).json({
+            success: false,
+            error: 'Error guardando cuenta contable'
         });
     }
 });
@@ -8507,32 +8582,32 @@ app.post('/api/accounts/batch-save', async (req, res) => {
             commitment_id: dataset?.commitment_id || null,
             meta: account.meta || null
         }));
-        
+
         const { data, error } = await supabase
             .from('cuentas_contables')
             .insert(accountsToInsert)
             .select();
-        
+
         if (error) {
             console.error('Error guardando cuentas en lote:', error);
-            return res.status(500).json({ 
-                success: false, 
-                error: error.message 
+            return res.status(500).json({
+                success: false,
+                error: error.message
             });
         }
-        
+
         console.log('Cuentas guardadas en lote exitosamente:', data?.length || 0);
-        res.json({ 
-            success: true, 
+        res.json({
+            success: true,
             accounts: data || [],
             count: data?.length || 0
         });
-        
+
     } catch (error) {
         console.error('Error en endpoint de cuentas en lote:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: 'Error guardando cuentas en lote' 
+        res.status(500).json({
+            success: false,
+            error: 'Error guardando cuentas en lote'
         });
     }
 });
@@ -8541,7 +8616,7 @@ app.post('/api/accounts/batch-save', async (req, res) => {
 app.get('/api/inspect-table/:tableName', requireAdmin, async (req, res) => {
     try {
         const { tableName } = req.params;
-        
+
         // Consultar información de columnas de la tabla
         const { data, error } = await supabase
             .from('information_schema.columns')
@@ -8549,24 +8624,24 @@ app.get('/api/inspect-table/:tableName', requireAdmin, async (req, res) => {
             .eq('table_schema', 'public')
             .eq('table_name', tableName)
             .order('ordinal_position');
-        
+
         if (error) {
-            return res.status(500).json({ 
-                success: false, 
-                error: error.message 
+            return res.status(500).json({
+                success: false,
+                error: error.message
             });
         }
-        
-        res.json({ 
-            success: true, 
+
+        res.json({
+            success: true,
             tableName,
             columns: data || []
         });
-        
+
     } catch (error) {
-        res.status(500).json({ 
-            success: false, 
-            error: error.message 
+        res.status(500).json({
+            success: false,
+            error: error.message
         });
     }
 });
@@ -8575,7 +8650,7 @@ app.get('/api/inspect-table/:tableName', requireAdmin, async (req, res) => {
 app.post('/api/create-financial-groups-table', requireAdmin, async (req, res) => {
     try {
         console.log('Creando tabla financial_groups...');
-        
+
         // SQL para crear la tabla
         const createTableSQL = `
             CREATE TABLE IF NOT EXISTS public.financial_groups (
@@ -8592,41 +8667,41 @@ app.post('/api/create-financial-groups-table', requireAdmin, async (req, res) =>
                 updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW() NOT NULL
             );
         `;
-        
+
         const { data, error } = await supabase.rpc('exec_sql', { sql_statement: createTableSQL });
-        
+
         if (error) {
             console.error('Error creando tabla financial_groups:', error);
             return res.status(500).json({ success: false, error: error.message });
         }
-        
+
         console.log('Tabla financial_groups creada exitosamente');
-        
+
         // Crear índices
         const indexSQL = `
             CREATE INDEX IF NOT EXISTS idx_financial_groups_dataset_id ON public.financial_groups(dataset_id);
             CREATE INDEX IF NOT EXISTS idx_financial_groups_user_id ON public.financial_groups(user_id);
             CREATE INDEX IF NOT EXISTS idx_financial_groups_group_id ON public.financial_groups(group_id);
         `;
-        
+
         const indexStatements = indexSQL.split(';').filter(stmt => stmt.trim());
-        
+
         for (const statement of indexStatements) {
             await supabase.rpc('exec_sql', { sql_statement: statement.trim() });
         }
-        
+
         console.log('Índices creados exitosamente');
-        
-        res.json({ 
-            success: true, 
-            message: 'Tabla financial_groups creada exitosamente' 
+
+        res.json({
+            success: true,
+            message: 'Tabla financial_groups creada exitosamente'
         });
-        
+
     } catch (error) {
         console.error('Error creando tabla financial_groups:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: error.message 
+        res.status(500).json({
+            success: false,
+            error: error.message
         });
     }
 });
@@ -8635,7 +8710,7 @@ app.post('/api/create-financial-groups-table', requireAdmin, async (req, res) =>
 app.post('/api/fix-cuentas-contables', requireAdmin, async (req, res) => {
     try {
         console.log('Verificando/actualizando tabla cuentas_contables...');
-        
+
         // Añadir columnas si no existen
         const alterSQL = `
             ALTER TABLE public.cuentas_contables 
@@ -8647,14 +8722,14 @@ app.post('/api/fix-cuentas-contables', requireAdmin, async (req, res) => {
             ALTER TABLE public.cuentas_contables 
             ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW();
         `;
-        
+
         const statements = alterSQL.split(';').filter(stmt => stmt.trim());
         const results = [];
-        
+
         for (const statement of statements) {
             try {
                 const { data, error } = await supabase.rpc('exec_sql', { sql_statement: statement });
-                
+
                 if (error) {
                     console.log('Error en alter table:', error);
                     results.push({ statement: statement.substring(0, 50) + '...', error: error.message });
@@ -8667,18 +8742,18 @@ app.post('/api/fix-cuentas-contables', requireAdmin, async (req, res) => {
                 results.push({ statement: statement.substring(0, 50) + '...', error: err.message });
             }
         }
-        
-        res.json({ 
-            success: true, 
+
+        res.json({
+            success: true,
             message: 'Tabla cuentas_contables verificada/actualizada',
             results: results
         });
-        
+
     } catch (error) {
         console.error('Error verificando cuentas_contables:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: error.message 
+        res.status(500).json({
+            success: false,
+            error: error.message
         });
     }
 });
@@ -8689,7 +8764,7 @@ app.post('/api/fix-cuentas-contables', requireAdmin, async (req, res) => {
 app.post('/api/crear-tabla-consultas', requireAdmin, async (req, res) => {
     try {
         const results = [];
-        
+
         // Crear tabla consultas
         try {
             const { error } = await supabase.rpc('create_table_consultas');
@@ -8699,7 +8774,7 @@ app.post('/api/crear-tabla-consultas', requireAdmin, async (req, res) => {
                     .from('consultas')
                     .select('id')
                     .limit(1);
-                
+
                 if (tableError && tableError.code === 'PGRST116') {
                     // La tabla no existe, necesitamos crearla manualmente en SQL
                     results.push({
@@ -8759,7 +8834,7 @@ CREATE TABLE public.consultas (
                 .from('consulta_envios')
                 .select('id')
                 .limit(1);
-            
+
             if (error && error.code === 'PGRST116') {
                 results.push({
                     statement: 'CREATE TABLE consulta_envios',
@@ -8801,7 +8876,7 @@ CREATE TABLE public.consulta_envios (
                 .from('contacts')
                 .select('id')
                 .limit(1);
-            
+
             if (error && error.code === 'PGRST116') {
                 results.push({
                     statement: 'CREATE TABLE contacts',
@@ -8842,7 +8917,7 @@ CREATE TABLE public.contacts (
                     { name: 'S&D Inversiones', email: 'contacto@sdinversiones.com', company: 'S&D Inversiones', role: 'Empresa' },
                     { name: 'Administración', email: 'admin@cfeinsight.com', company: 'CFE INSIGHT', role: 'Administrador' }
                 ]);
-            
+
             if (!error) {
                 results.push({
                     statement: 'INSERT contacts examples',
@@ -8856,19 +8931,19 @@ CREATE TABLE public.contacts (
                 error: err.message
             });
         }
-        
-        res.json({ 
-            success: true, 
+
+        res.json({
+            success: true,
             message: 'Verificación de tablas completada',
             results: results,
             instructions: 'Si alguna tabla muestra error, por favor créala manualmente en Supabase Dashboard usando el SQL proporcionado'
         });
-        
+
     } catch (error) {
         console.error('Error verificando tablas de consultas:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: error.message 
+        res.status(500).json({
+            success: false,
+            error: error.message
         });
     }
 });
@@ -8924,34 +8999,34 @@ app.get('/api/consultas', async (req, res) => {
 function calcularProgreso(consulta) {
     let progreso = 0;
     let totalItems = 0;
-    
+
     // Revisar si tiene instrucciones (20%)
     totalItems++;
     if (consulta.instrucciones && consulta.instrucciones.trim()) {
         progreso++;
     }
-    
+
     // Revisar si tiene conjuntos de preguntas (40%)
     totalItems++;
     if (Array.isArray(consulta.question_sets) && consulta.question_sets.length > 0) {
         progreso++;
     }
-    
+
     // Revisar si tiene archivos (20%)
     totalItems++;
     if (consulta.archivos_count > 0) {
         progreso++;
     }
-    
+
     // Revisar si está enviada (20%)
     totalItems++;
     if (consulta.estado === 'enviada' || consulta.estado === 'completada') {
         progreso++;
     }
-    
+
     // Calcular porcentaje
     const porcentaje = totalItems > 0 ? Math.round((progreso / totalItems) * 100) : 0;
-    
+
     return {
         porcentaje: porcentaje,
         estado: porcentaje === 100 ? 'completado' : porcentaje >= 50 ? 'en_progreso' : 'incompleto'
@@ -9294,7 +9369,7 @@ app.post('/api/guardar-consulta', async (req, res) => {
                 })
                 .select()
                 .single();
-            
+
             consulta = result.data;
             error = result.error;
         } else if (checkError) {
@@ -9323,7 +9398,7 @@ app.post('/api/guardar-consulta', async (req, res) => {
                 .eq('numero', numero)
                 .select()
                 .single();
-            
+
             consulta = result.data;
             error = result.error;
         }
@@ -9379,7 +9454,7 @@ app.post('/api/enviar-consulta', async (req, res) => {
 
         // Determinar destinatarios
         let destinatarios = [];
-        
+
         if (asignarTodos) {
             if (entity_id) {
                 // Obtener los usuarios asignados como 'cliente' de la entidad
@@ -9434,7 +9509,7 @@ app.post('/api/enviar-consulta', async (req, res) => {
                     error: 'El formato del correo electrónico no es válido'
                 });
             }
-            
+
             destinatarios = [{
                 email: usuario,
                 name: usuario.split('@')[0]
@@ -9450,7 +9525,7 @@ app.post('/api/enviar-consulta', async (req, res) => {
 
         // Preparar contenido del correo
         const asunto = `Consulta: ${consultaNombre} - ${consultaNumero}`;
-        
+
         // Construir HTML del correo
         const htmlContent = `
             <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
@@ -9519,10 +9594,10 @@ app.post('/api/enviar-consulta', async (req, res) => {
                 console.log(`📧 Notificación generada para ${destinatario.email}`);
                 console.log(`📋 Asunto: ${asunto}`);
                 console.log(`📄 Contenido: Resumen de consulta asignada`);
-                
+
                 // Generar ID de notificación simulada
                 const notificationId = `notif_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-                
+
                 return {
                     success: true,
                     email: destinatario.email,
@@ -9542,7 +9617,7 @@ app.post('/api/enviar-consulta', async (req, res) => {
 
         // Esperar a que todos los correos se envíen
         const resultados = await Promise.all(enviosPromises);
-        
+
         // Verificar si todos los envíos fueron exitosos
         const exitosos = resultados.filter(r => r.success);
         const fallidos = resultados.filter(r => !r.success);
@@ -9560,7 +9635,7 @@ app.post('/api/enviar-consulta', async (req, res) => {
                     updated_at: new Date().toISOString()
                 })
                 .eq('numero', consultaNumero);
-                
+
             if (updateError) {
                 console.error('Error actualizando estado de consulta:', updateError);
             } else {
@@ -9634,26 +9709,26 @@ app.post('/api/enviar-consulta', async (req, res) => {
 // Get user notifications
 app.get('/api/notifications', requireAuth, async (req, res) => {
     const userId = getAuthenticatedUserId(req);
-    
+
     if (!userId) {
         return res.status(401).json({ success: false, error: 'User ID required' });
     }
-    
+
     try {
         console.log(`🔍 Getting notifications for user ${userId}`);
-        
+
         const { data, error } = await supabase
             .from('notifications')
             .select('*')
             .eq('user_id', userId)
             .order('created_at', { ascending: false })
             .limit(50);
-            
+
         if (error) {
             console.error('❌ Error fetching notifications:', error);
             return res.status(500).json({ success: false, error: 'Failed to fetch notifications' });
         }
-        
+
         console.log(`✅ Found ${data?.length || 0} notifications`);
         res.json({ success: true, data: data || [] });
     } catch (error) {
@@ -9663,20 +9738,20 @@ app.get('/api/notifications', requireAuth, async (req, res) => {
 });
 
 // Create new notification
-app.post('/api/notifications', requireRoles(['admin','administrador','programador','socio','auditor','auditor_senior'], 'NOTIFICATIONS_DENIED', 'No autorizado para crear notificaciones.'), async (req, res) => {
+app.post('/api/notifications', requireRoles(['admin', 'administrador', 'programador', 'socio', 'auditor', 'auditor_senior'], 'NOTIFICATIONS_DENIED', 'No autorizado para crear notificaciones.'), async (req, res) => {
     const userId = getAuthenticatedUserId(req);
     const { title, message, type = 'info', metadata = null } = req.body;
-    
+
     if (!userId || !title || !message) {
-        return res.status(400).json({ 
-            success: false, 
-            error: 'User ID, title, and message are required' 
+        return res.status(400).json({
+            success: false,
+            error: 'User ID, title, and message are required'
         });
     }
-    
+
     try {
         console.log(`🔍 Creating notification for user ${userId}: ${title}`);
-        
+
         const { data, error } = await supabase
             .from('notifications')
             .insert({
@@ -9689,12 +9764,12 @@ app.post('/api/notifications', requireRoles(['admin','administrador','programado
             })
             .select()
             .single();
-            
+
         if (error) {
             console.error('❌ Error creating notification:', error);
             return res.status(500).json({ success: false, error: 'Failed to create notification' });
         }
-        
+
         console.log('✅ Notification created successfully');
         res.json({ success: true, data });
     } catch (error) {
@@ -9707,20 +9782,20 @@ app.post('/api/notifications', requireRoles(['admin','administrador','programado
 app.put('/api/notifications/:id/read', requireAuth, async (req, res) => {
     const { id } = req.params;
     const userId = getAuthenticatedUserId(req);
-    
+
     console.log(`🔍 Mark notification as read - ID: ${id}, User: ${userId}`);
-    
+
     if (!userId) {
         console.log('❌ User ID missing');
         return res.status(401).json({ success: false, error: 'User ID required' });
     }
-    
+
     try {
         console.log(`🔍 Starting notification ${id} as read for user ${userId}`);
 
         // Check if ID is a virtual ID (contains prefix) or real UUID
         const isVirtualId = !id.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
-        
+
         if (isVirtualId) {
             console.log(`🔍 Detected virtual ID: ${id}, skipping UUID lookup`);
         } else {
@@ -9876,30 +9951,30 @@ app.put('/api/notifications/:id/read', requireAuth, async (req, res) => {
 // Mark all notifications as read
 app.put('/api/notifications/read-all', requireAuth, async (req, res) => {
     const userId = getAuthenticatedUserId(req);
-    
+
     if (!userId) {
         return res.status(401).json({ success: false, error: 'User ID required' });
     }
-    
+
     try {
         console.log(`🔍 Marking all notifications as read for user ${userId}`);
-        
+
         const { data, error } = await supabase
             .from('notifications')
-            .update({ 
-                read: true, 
+            .update({
+                read: true,
                 read_at: new Date().toISOString(),
                 updated_at: new Date().toISOString()
             })
             .eq('user_id', userId)
             .eq('read', false)
             .select();
-            
+
         if (error) {
             console.error('❌ Error marking all notifications as read:', error);
             return res.status(500).json({ success: false, error: 'Failed to mark all notifications as read' });
         }
-        
+
         console.log(`✅ ${data?.length || 0} notifications marked as read`);
         res.json({ success: true, count: data?.length || 0 });
     } catch (error) {
@@ -9912,25 +9987,25 @@ app.put('/api/notifications/read-all', requireAuth, async (req, res) => {
 app.delete('/api/notifications/:id', requireAuth, async (req, res) => {
     const { id } = req.params;
     const userId = getAuthenticatedUserId(req);
-    
+
     if (!userId) {
         return res.status(401).json({ success: false, error: 'User ID required' });
     }
-    
+
     try {
         console.log(`🔍 Deleting notification ${id} for user ${userId}`);
-        
+
         const { error } = await supabase
             .from('notifications')
             .delete()
             .eq('id', id)
             .eq('user_id', userId);
-            
+
         if (error) {
             console.error('❌ Error deleting notification:', error);
             return res.status(500).json({ success: false, error: 'Failed to delete notification' });
         }
-        
+
         console.log('✅ Notification deleted successfully');
         res.json({ success: true });
     } catch (error) {
@@ -9950,18 +10025,18 @@ app.post('/api/subfolders/save', async (req, res) => {
         const { nombre, descripcion, categoria, subcategoria, parent_folder_id, metadata } = req.body;
         const entityId = req.headers['entity-id'] || req.body.entity_id || null;
         const commitmentId = req.headers['commitment-id'] || req.body.commitment_id || null;
-        
+
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         if (!nombre || !categoria || !subcategoria) {
             return res.status(400).json({ success: false, error: 'Faltan campos requeridos' });
         }
-        
+
         console.log(`💾 Guardando subcarpeta: ${nombre} en ${categoria}/${subcategoria}`);
         console.log(`📌 Contexto carpeta - entity_id: ${entityId}, commitment_id: ${commitmentId}`);
-        
+
         const insertPayload = {
             nombre,
             descripcion: descripcion || null,
@@ -9995,14 +10070,14 @@ app.post('/api/subfolders/save', async (req, res) => {
             console.error('❌ Error guardando subcarpeta:', error);
             return res.status(500).json({ success: false, error: 'Error al guardar la subcarpeta' });
         }
-        
+
         console.log('✅ Subcarpeta guardada exitosamente');
         res.json({
             success: true,
             message: 'Subcarpeta guardada exitosamente',
             subfolder
         });
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/subfolders/save:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -10093,18 +10168,18 @@ app.post('/api/subdocuments/save', async (req, res) => {
         const { categoria, subcategoria, tipo, titulo, contenido, metadata, parent_folder_id } = req.body;
         const entityId = req.headers['entity-id'] || req.body.entity_id || null;
         const commitmentId = req.headers['commitment-id'] || req.body.commitment_id || null;
-        
+
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         if (!categoria || !subcategoria || !tipo || !titulo) {
             return res.status(400).json({ success: false, error: 'Faltan campos requeridos' });
         }
-        
+
         console.log(`💾 Guardando subdocumento: ${titulo} (${tipo}) en ${categoria}/${subcategoria}`);
         console.log(`📌 Contexto - entity_id: ${entityId}, commitment_id: ${commitmentId}`);
-        
+
         const { data: document, error } = await supabase
             .from('subdocumentos')
             .insert([{
@@ -10123,19 +10198,19 @@ app.post('/api/subdocuments/save', async (req, res) => {
             }])
             .select()
             .single();
-            
+
         if (error) {
             console.error('❌ Error guardando subdocumento:', error);
             return res.status(500).json({ success: false, error: 'Error al guardar el subdocumento' });
         }
-        
+
         console.log('✅ Subdocumento guardado exitosamente');
         res.json({
             success: true,
             message: 'Subdocumento guardado exitosamente',
             document
         });
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/subdocuments/save:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -10148,14 +10223,14 @@ app.get('/api/subfolders/:categoria/:subcategoria', async (req, res) => {
         const userId = getAuthenticatedUserId(req);
         const { categoria, subcategoria } = req.params;
         const { entity_id, commitment_id } = req.query;
-        
+
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         console.log(`🔍 Obteniendo subcarpetas de ${categoria}/${subcategoria}`);
         console.log(`🔍 Contexto - entity_id: ${entity_id}, commitment_id: ${commitment_id}`);
-        
+
         let query = supabase
             .from('subcarpetas')
             .select('*')
@@ -10172,18 +10247,18 @@ app.get('/api/subfolders/:categoria/:subcategoria', async (req, res) => {
         }
 
         const { data: subfolders, error } = await query.order('created_at', { ascending: false });
-            
+
         if (error) {
             console.error('❌ Error obteniendo subcarpetas:', error);
             return res.status(500).json({ success: false, error: 'Error al obtener las subcarpetas' });
         }
-        
+
         console.log(`✅ ${subfolders?.length || 0} subcarpetas encontradas`);
         res.json({
             success: true,
             subfolders: subfolders || []
         });
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/subfolders:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -10195,17 +10270,17 @@ app.delete('/api/subfolders/delete', requireDestructive, async (req, res) => {
     try {
         const userId = getAuthenticatedUserId(req);
         const { folderId } = req.body;
-        
+
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         if (!folderId) {
             return res.status(400).json({ success: false, error: 'Falta el ID de la carpeta' });
         }
-        
+
         console.log(`🗑️ Eliminando subcarpeta: ${folderId}`);
-        
+
         // Primero verificar que la carpeta pertenezca al usuario
         const { data: folder, error: fetchError } = await supabase
             .from('subcarpetas')
@@ -10213,31 +10288,31 @@ app.delete('/api/subfolders/delete', requireDestructive, async (req, res) => {
             .eq('id', folderId)
             .eq('user_id', userId)
             .single();
-            
+
         if (fetchError || !folder) {
             console.error('❌ Carpeta no encontrada o no pertenece al usuario:', fetchError);
             return res.status(404).json({ success: false, error: 'Carpeta no encontrada' });
         }
-        
+
         // Eliminar documentos dentro de la carpeta
         const { error: docsDeleteError } = await supabase
             .from('subdocumentos')
             .delete()
             .eq('parent_folder_id', folderId)
             .eq('user_id', userId);
-            
+
         if (docsDeleteError) {
             console.error('❌ Error eliminando documentos de la carpeta:', docsDeleteError);
             // Continuar con la eliminación de la carpeta aunque falle la eliminación de documentos
         }
-        
+
         // Eliminar subcarpetas hijas
         const { data: childFolders, error: childFetchError } = await supabase
             .from('subcarpetas')
             .select('id')
             .eq('parent_folder_id', folderId)
             .eq('user_id', userId);
-            
+
         if (!childFetchError && childFolders && childFolders.length > 0) {
             // Eliminar documentos de las subcarpetas hijas
             const childIds = childFolders.map(f => f.id);
@@ -10246,7 +10321,7 @@ app.delete('/api/subfolders/delete', requireDestructive, async (req, res) => {
                 .delete()
                 .in('parent_folder_id', childIds)
                 .eq('user_id', userId);
-                
+
             // Eliminar las subcarpetas hijas
             await supabase
                 .from('subcarpetas')
@@ -10254,25 +10329,25 @@ app.delete('/api/subfolders/delete', requireDestructive, async (req, res) => {
                 .in('parent_folder_id', folderId)
                 .eq('user_id', userId);
         }
-        
+
         // Finalmente eliminar la carpeta
         const { error: deleteError } = await supabase
             .from('subcarpetas')
             .delete()
             .eq('id', folderId)
             .eq('user_id', userId);
-        
+
         if (deleteError) {
             console.error('❌ Error eliminando subcarpeta:', deleteError);
             return res.status(500).json({ success: false, error: 'Error al eliminar la carpeta' });
         }
-        
+
         console.log('✅ Subcarpeta eliminada exitosamente');
         res.json({
             success: true,
             message: 'Subcarpeta eliminada exitosamente'
         });
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/subfolders/delete:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -10284,17 +10359,17 @@ app.delete('/api/subdocuments/delete', requireDestructive, async (req, res) => {
     try {
         const userId = getAuthenticatedUserId(req);
         const { documentId } = req.body;
-        
+
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         if (!documentId) {
             return res.status(400).json({ success: false, error: 'Falta el ID del documento' });
         }
-        
+
         console.log(`🗑️ Eliminando subdocumento: ${documentId}`);
-        
+
         // Primero verificar que el documento pertenezca al usuario
         const { data: document, error: fetchError } = await supabase
             .from('subdocumentos')
@@ -10302,30 +10377,30 @@ app.delete('/api/subdocuments/delete', requireDestructive, async (req, res) => {
             .eq('id', documentId)
             .eq('user_id', userId)
             .single();
-            
+
         if (fetchError || !document) {
             console.error('❌ Documento no encontrado o no pertenece al usuario:', fetchError);
             return res.status(404).json({ success: false, error: 'Documento no encontrado' });
         }
-        
+
         // Eliminar el documento
         const { error: deleteError } = await supabase
             .from('subdocumentos')
             .delete()
             .eq('id', documentId)
             .eq('user_id', userId);
-        
+
         if (deleteError) {
             console.error('❌ Error eliminando subdocumento:', deleteError);
             return res.status(500).json({ success: false, error: 'Error al eliminar el documento' });
         }
-        
+
         console.log('✅ Subdocumento eliminado exitosamente');
         res.json({
             success: true,
             message: 'Subdocumento eliminado exitosamente'
         });
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/subdocuments/delete:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -10337,34 +10412,34 @@ app.post('/api/subdocuments/get', async (req, res) => {
     try {
         const userId = getAuthenticatedUserId(req);
         const { documentId } = req.body;
-        
+
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         if (!documentId) {
             return res.status(400).json({ success: false, error: 'Falta el ID del documento' });
         }
-        
+
         console.log(`🔍 Obteniendo subdocumento: ${documentId}`);
-        
+
         const { data: document, error } = await supabase
             .from('subdocumentos')
             .select('*')
             .eq('id', documentId)
             .single();
-            
+
         if (error || !document) {
             console.error('❌ Documento no encontrado:', error);
             return res.status(404).json({ success: false, error: 'Documento no encontrado' });
         }
-        
+
         console.log('✅ Subdocumento obtenido:', document.titulo);
         res.json({
             success: true,
             document
         });
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/subdocuments/get:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -10376,17 +10451,17 @@ app.put('/api/subdocuments/update', async (req, res) => {
     try {
         const userId = getAuthenticatedUserId(req);
         const { documentId, titulo, contenido, metadata } = req.body;
-        
+
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         if (!documentId || !titulo) {
             return res.status(400).json({ success: false, error: 'Faltan campos requeridos' });
         }
-        
+
         console.log(`📝 Actualizando subdocumento: ${documentId}`);
-        
+
         // Primero verificar que el documento exista
         // No filtramos por user_id para mantener compatibilidad con documentos antiguos
         const { data: existingDoc, error: fetchError } = await supabase
@@ -10394,12 +10469,12 @@ app.put('/api/subdocuments/update', async (req, res) => {
             .select('*')
             .eq('id', documentId)
             .single();
-            
+
         if (fetchError || !existingDoc) {
             console.error('❌ Documento no encontrado:', fetchError);
             return res.status(404).json({ success: false, error: 'Documento no encontrado' });
         }
-        
+
         // Actualizar el documento, asegurando user_id si estaba vacío
         const { data: document, error: updateError } = await supabase
             .from('subdocumentos')
@@ -10413,19 +10488,19 @@ app.put('/api/subdocuments/update', async (req, res) => {
             .eq('id', documentId)
             .select()
             .single();
-        
+
         if (updateError) {
             console.error('❌ Error actualizando subdocumento:', updateError);
             return res.status(500).json({ success: false, error: 'Error al actualizar el documento' });
         }
-        
+
         console.log('✅ Subdocumento actualizado exitosamente:', document.titulo);
         res.json({
             success: true,
             message: 'Subdocumento actualizado exitosamente',
             document
         });
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/subdocuments/update:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -10436,30 +10511,30 @@ app.put('/api/subdocuments/update', async (req, res) => {
 app.post('/api/subdocuments/upload', async (req, res) => {
     try {
         const userId = getAuthenticatedUserId(req);
-        const { 
-            categoria, 
-            subcategoria, 
-            titulo, 
-            fileName, 
-            fileSize, 
-            fileType, 
-            entityId, 
+        const {
+            categoria,
+            subcategoria,
+            titulo,
+            fileName,
+            fileSize,
+            fileType,
+            entityId,
             commitmentId,
             parentFolderId,
             fileData,
             metadata: extraMetadata
         } = req.body;
-        
+
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         if (!categoria || !subcategoria || !titulo || !fileName) {
             return res.status(400).json({ success: false, error: 'Faltan campos requeridos' });
         }
-        
+
         console.log(`📁 Subiendo archivo: ${fileName} en ${categoria}/${subcategoria}`);
-        
+
         // Preparar metadata con información del archivo y contexto
         const metadata = {
             ...(extraMetadata && typeof extraMetadata === 'object' ? extraMetadata : {}),
@@ -10471,7 +10546,7 @@ app.post('/api/subdocuments/upload', async (req, res) => {
             uploadDate: new Date().toISOString(),
             fileData: fileData || null // Para archivos pequeños, guardar datos base64
         };
-        
+
         const { data: document, error } = await supabase
             .from('subdocumentos')
             .insert([{
@@ -10490,19 +10565,19 @@ app.post('/api/subdocuments/upload', async (req, res) => {
             }])
             .select()
             .single();
-            
+
         if (error) {
             console.error('❌ Error subiendo archivo:', error);
             return res.status(500).json({ success: false, error: 'Error al subir el archivo' });
         }
-        
+
         console.log('✅ Archivo subido exitosamente');
         res.json({
             success: true,
             message: 'Archivo subido exitosamente',
             document
         });
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/subdocuments/upload:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -10514,41 +10589,41 @@ app.get('/api/subdocuments/document/:documentId', async (req, res) => {
     try {
         const userId = getAuthenticatedUserId(req);
         const { documentId } = req.params;
-        
+
         console.log(`🔍 Buscando documento: ${documentId} para usuario: ${userId}`);
-        
+
         if (!userId) {
             console.error('❌ Usuario no autenticado');
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         if (!documentId) {
             console.error('❌ ID de documento no proporcionado');
             return res.status(400).json({ success: false, error: 'ID de documento requerido' });
         }
-        
+
         const { data: document, error } = await supabase
             .from('subdocumentos')
             .select('*')
             .eq('id', documentId)
             .single();
-            
+
         if (error) {
             console.error('❌ Error al obtener documento:', error);
             return res.status(500).json({ success: false, error: 'Error al obtener el documento' });
         }
-        
+
         if (!document) {
             console.error('❌ Documento no encontrado en BD');
             return res.status(404).json({ success: false, error: 'Documento no encontrado' });
         }
-        
+
         console.log(`✅ Documento encontrado:`, document);
         res.json({
             success: true,
             document: document
         });
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/subdocuments/document:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -10560,90 +10635,90 @@ app.get('/api/subdocuments/download/:documentId', async (req, res) => {
     try {
         const userId = getAuthenticatedUserId(req);
         const { documentId } = req.params;
-        
+
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         if (!documentId) {
             return res.status(400).json({ success: false, error: 'ID de documento requerido' });
         }
-        
+
         console.log(`🔍 Buscando documento para descarga: ${documentId} para usuario: ${userId}`);
-        
+
         const { data: document, error } = await supabase
             .from('subdocumentos')
             .select('*')
             .eq('id', documentId)
             .single();
-            
+
         if (error) {
             console.error('❌ Error al obtener documento para descarga:', error);
             return res.status(500).json({ success: false, error: 'Error al obtener el documento' });
         }
-        
+
         if (!document) {
             console.error('❌ Documento no encontrado para descarga');
             return res.status(404).json({ success: false, error: 'Documento no encontrado' });
         }
-        
+
         if (document.tipo !== 'archivo') {
             return res.status(400).json({ success: false, error: 'El documento no es un archivo' });
         }
-        
+
         const metadata = parseMetadata(document.metadata);
         if (!metadata || !metadata.fileData) {
             console.error('❌ Datos del archivo no encontrados en metadata');
             return res.status(400).json({ success: false, error: 'Contenido del archivo no encontrado' });
         }
-        
+
         // Para PDFs, validar que tenga el header correcto
         const fileName = metadata.fileName || 'archivo';
         const fileExtension = fileName.toLowerCase().split('.').pop();
         let fileBuffer;
-        
+
         if (fileExtension === 'pdf') {
             try {
                 console.log(`🔍 Procesando PDF descarga: ${fileName}`);
                 console.log(`🔍 Base64 original longitud: ${metadata.fileData.length} caracteres`);
                 console.log(`🔍 Primeros 50 caracteres del base64: ${metadata.fileData.substring(0, 50)}`);
-                
+
                 // Validar y limpiar base64 para PDFs
                 const cleanBase64 = metadata.fileData.replace(/[^A-Za-z0-9+/=]/g, '');
                 console.log(`🔍 Base64 limpio longitud: ${cleanBase64.length} caracteres`);
-                
+
                 if (cleanBase64.length === 0) {
                     console.error('❌ Base64 limpio está vacío');
                     return res.status(400).json({ success: false, error: 'Datos base64 inválidos' });
                 }
-                
+
                 // Convertir a buffer
                 fileBuffer = Buffer.from(cleanBase64, 'base64');
                 console.log(`🔍 Buffer creado, tamaño: ${fileBuffer.length} bytes`);
-                
+
                 // Validar que sea un PDF válido (header %PDF)
                 if (fileBuffer.length < 4) {
                     console.error('❌ Buffer demasiado pequeño para ser PDF');
                     return res.status(400).json({ success: false, error: 'Archivo PDF demasiado pequeño' });
                 }
-                
+
                 const header = fileBuffer.toString('ascii', 0, 4);
                 console.log(`🔍 Header del PDF: "${header}"`);
-                
+
                 if (header !== '%PDF') {
                     console.error(`❌ Archivo PDF inválido o corrupto. Header esperado: %PDF, obtenido: ${header}`);
                     return res.status(400).json({ success: false, error: 'Archivo PDF inválido o corrupto' });
                 }
-                
+
                 // Validar footer del PDF (%%EOF)
                 const footerStart = Math.max(0, fileBuffer.length - 10);
                 const footer = fileBuffer.toString('ascii', footerStart);
                 console.log(`🔍 Footer del PDF: "${footer}"`);
-                
+
                 if (!footer.includes('%%EOF')) {
                     console.warn('⚠️ PDF sin footer %%EOF, pero continuando...');
                 }
-                
+
                 console.log(`✅ PDF validado exitosamente: ${fileBuffer.length} bytes`);
             } catch (error) {
                 console.error('❌ Error procesando PDF:', error);
@@ -10659,10 +10734,10 @@ app.get('/api/subdocuments/download/:documentId', async (req, res) => {
                 return res.status(400).json({ success: false, error: 'Error decodificando archivo' });
             }
         }
-        
+
         // Determinar Content-Type específico según el tipo de archivo
         let contentType = 'application/octet-stream';
-        
+
         // Content-Type específicos para formatos comunes
         const contentTypes = {
             'pdf': 'application/pdf',
@@ -10680,19 +10755,19 @@ app.get('/api/subdocuments/download/:documentId', async (req, res) => {
             'zip': 'application/zip',
             'rar': 'application/x-rar-compressed'
         };
-        
+
         if (contentTypes[fileExtension]) {
             contentType = contentTypes[fileExtension];
         }
-        
+
         // Set headers para descarga
         res.setHeader('Content-Type', contentType);
         res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
         res.setHeader('Content-Length', fileBuffer.length);
-        
+
         console.log(`✅ Descargando archivo ${documentId}: ${metadata.fileName}`);
         res.send(fileBuffer);
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/subdocuments/download:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -10704,53 +10779,53 @@ app.get('/api/subdocuments/document/:documentId/download', async (req, res) => {
     try {
         const userId = getAuthenticatedUserId(req);
         const { documentId } = req.params;
-        
+
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         if (!documentId) {
             return res.status(400).json({ success: false, error: 'ID de documento requerido' });
         }
-        
+
         console.log(`🔍 Obteniendo URL de documento: ${documentId}`);
-        
+
         const { data: document, error } = await supabase
             .from('subdocumentos')
             .select('*')
             .eq('id', documentId)
             .single();
-            
+
         if (error || !document) {
             console.error('❌ Documento no encontrado:', error);
             return res.status(404).json({ success: false, error: 'Documento no encontrado' });
         }
-        
+
         const metadata = parseMetadata(document.metadata);
-        
+
         // Si tiene storagePath, generar URL firmada desde Storage
         if (metadata?.storagePath) {
             const { data, error: urlError } = await supabase.storage
                 .from(FORM_ATTACHMENTS_BUCKET)
                 .createSignedUrl(metadata.storagePath, 60 * 60); // 1 hora
-            
+
             if (urlError || !data?.signedUrl) {
                 console.error('❌ Error generando URL firmada:', urlError);
                 return res.status(500).json({ success: false, error: 'Error al generar URL del archivo' });
             }
-            
+
             return res.json({ success: true, url: data.signedUrl });
         }
-        
+
         // Si tiene fileData (base64), servir directamente
         if (metadata?.fileData) {
             // Devolver URL al endpoint de descarga existente
             const downloadUrl = `${req.protocol}://${req.get('host')}/api/subdocuments/download/${documentId}`;
             return res.json({ success: true, url: downloadUrl });
         }
-        
+
         return res.status(400).json({ success: false, error: 'El documento no tiene archivo asociado' });
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/subdocuments/document/:id/download:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -10763,20 +10838,20 @@ app.get('/api/subdocuments/:categoria/:subcategoria', async (req, res) => {
         const userId = getAuthenticatedUserId(req);
         const { categoria, subcategoria } = req.params;
         const { entity_id, commitment_id } = req.query;
-        
+
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         console.log(`🔍 Obteniendo subdocumentos de ${categoria}/${subcategoria}`);
         console.log(`🔍 Contexto - entity_id: ${entity_id}, commitment_id: ${commitment_id}`);
-        
+
         let query = supabase
             .from('subdocumentos')
             .select('*')
             .eq('categoria', categoria)
             .eq('subcategoria', subcategoria);
-        
+
         // Compartir por entidad/compromiso; si no hay contexto, mantener privado por usuario
         if (entity_id && commitment_id) {
             console.log('🔍 Compartiendo subdocumentos por entity_id:', entity_id, 'commitment_id:', commitment_id);
@@ -10785,9 +10860,9 @@ app.get('/api/subdocuments/:categoria/:subcategoria', async (req, res) => {
             console.log('🔍 Sin contexto de entidad/compromiso, filtrando subdocumentos por usuario:', userId);
             query = query.eq('user_id', userId);
         }
-        
+
         const { data: documents, error } = await query.order('created_at', { ascending: false });
-            
+
         // Log para depuración - verificar created_by
         if (documents && documents.length > 0) {
             console.log('🔍 Documentos encontrados con created_by:');
@@ -10795,12 +10870,12 @@ app.get('/api/subdocuments/:categoria/:subcategoria', async (req, res) => {
                 console.log(`  - ID: ${doc.id}, created_by: ${doc.created_by}, user_id: ${doc.user_id}, entity_id: ${doc.entity_id}, commitment_id: ${doc.commitment_id}`);
             });
         }
-            
+
         if (error) {
             console.error('❌ Error obteniendo subdocumentos:', error);
             return res.status(500).json({ success: false, error: 'Error al obtener los subdocumentos' });
         }
-        
+
         // Enriquecer documentos con info del usuario que los subió
         if (documents && documents.length > 0) {
             const userIds = [...new Set(documents.map(d => d.user_id).filter(Boolean))];
@@ -10834,7 +10909,7 @@ app.get('/api/subdocuments/:categoria/:subcategoria', async (req, res) => {
             success: true,
             documents: documents || []
         });
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/subdocuments:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -10932,91 +11007,91 @@ app.get('/api/subdocuments/download/:documentId', async (req, res) => {
     try {
         const userId = getAuthenticatedUserId(req);
         const { documentId } = req.params;
-        
+
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         if (!documentId) {
             return res.status(400).json({ success: false, error: 'ID de documento requerido' });
         }
-        
+
         const { data: document, error } = await supabase
             .from('subdocumentos')
             .select('*')
             .eq('id', documentId)
             .single();
-            
+
         if (error) {
             console.error('❌ Error al obtener documento para descarga:', error);
             return res.status(500).json({ success: false, error: 'Error al obtener el documento' });
         }
-        
+
         if (!document) {
             return res.status(404).json({ success: false, error: 'Documento no encontrado' });
         }
-        
+
         if (document.tipo !== 'archivo') {
             return res.status(400).json({ success: false, error: 'El documento no es un archivo' });
         }
-        
+
         const metadata = parseMetadata(document.metadata);
         if (!metadata || !metadata.fileData) {
             return res.status(400).json({ success: false, error: 'Contenido del archivo no encontrado' });
         }
-        
+
         // Validar integridad de los datos base64
         if (!metadata.fileData || typeof metadata.fileData !== 'string') {
             console.error('❌ Datos base64 inválidos');
             return res.status(400).json({ success: false, error: 'Datos del archivo corruptos' });
         }
-        
+
         // Para PDFs, validar que tenga el header correcto
         const fileExtension = (metadata.fileName || 'archivo').toLowerCase().split('.').pop();
         let fileBuffer;
-        
+
         if (fileExtension === 'pdf') {
             try {
                 console.log(`🔍 Procesando PDF descarga: ${fileName}`);
                 console.log(`🔍 Base64 original longitud: ${metadata.fileData.length} caracteres`);
                 console.log(`🔍 Primeros 50 caracteres del base64: ${metadata.fileData.substring(0, 50)}`);
-                
+
                 // Validar y limpiar base64 para PDFs
                 const cleanBase64 = metadata.fileData.replace(/[^A-Za-z0-9+/=]/g, '');
                 console.log(`🔍 Base64 limpio longitud: ${cleanBase64.length} caracteres`);
-                
+
                 if (cleanBase64.length === 0) {
                     console.error('❌ Base64 limpio está vacío');
                     return res.status(400).json({ success: false, error: 'Datos base64 inválidos' });
                 }
-                
+
                 // Convertir a buffer
                 fileBuffer = Buffer.from(cleanBase64, 'base64');
                 console.log(`🔍 Buffer creado, tamaño: ${fileBuffer.length} bytes`);
-                
+
                 // Validar que sea un PDF válido (header %PDF)
                 if (fileBuffer.length < 4) {
                     console.error('❌ Buffer demasiado pequeño para ser PDF');
                     return res.status(400).json({ success: false, error: 'Archivo PDF demasiado pequeño' });
                 }
-                
+
                 const header = fileBuffer.toString('ascii', 0, 4);
                 console.log(`🔍 Header del PDF: "${header}"`);
-                
+
                 if (header !== '%PDF') {
                     console.error(`❌ Archivo PDF inválido o corrupto. Header esperado: %PDF, obtenido: ${header}`);
                     return res.status(400).json({ success: false, error: 'Archivo PDF inválido o corrupto' });
                 }
-                
+
                 // Validar footer del PDF (%%EOF)
                 const footerStart = Math.max(0, fileBuffer.length - 10);
                 const footer = fileBuffer.toString('ascii', footerStart);
                 console.log(`🔍 Footer del PDF: "${footer}"`);
-                
+
                 if (!footer.includes('%%EOF')) {
                     console.warn('⚠️ PDF sin footer %%EOF, pero continuando...');
                 }
-                
+
                 console.log(`✅ PDF validado exitosamente: ${fileBuffer.length} bytes`);
             } catch (error) {
                 console.error('❌ Error procesando PDF:', error);
@@ -11032,11 +11107,11 @@ app.get('/api/subdocuments/download/:documentId', async (req, res) => {
                 return res.status(400).json({ success: false, error: 'Error decodificando archivo' });
             }
         }
-        
+
         // Determinar Content-Type específico según el tipo de archivo
         let contentType = 'application/octet-stream';
         const fileName = metadata.fileName || 'archivo';
-        
+
         // Content-Type específicos para formatos comunes
         const contentTypes = {
             'pdf': 'application/pdf',
@@ -11054,19 +11129,19 @@ app.get('/api/subdocuments/download/:documentId', async (req, res) => {
             'zip': 'application/zip',
             'rar': 'application/x-rar-compressed'
         };
-        
+
         if (contentTypes[fileExtension]) {
             contentType = contentTypes[fileExtension];
         }
-        
+
         // Set headers para descarga
         res.setHeader('Content-Type', contentType);
         res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
         res.setHeader('Content-Length', fileBuffer.length);
-        
+
         console.log(`✅ Descargando archivo ${documentId}: ${metadata.fileName}`);
         res.send(fileBuffer);
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/subdocuments/download:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -11079,15 +11154,15 @@ app.put('/api/subdocuments/:documentId', async (req, res) => {
         const userId = getAuthenticatedUserId(req);
         const { documentId } = req.params;
         const { titulo, contenido, metadata } = req.body;
-        
+
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         if (!documentId) {
             return res.status(400).json({ success: false, error: 'ID de documento requerido' });
         }
-        
+
         // Verificar que el documento existe y pertenece al usuario
         const { data: existingDoc, error: checkError } = await supabase
             .from('subdocumentos')
@@ -11095,20 +11170,20 @@ app.put('/api/subdocuments/:documentId', async (req, res) => {
             .eq('id', documentId)
             .eq('user_id', userId)
             .single();
-            
+
         if (checkError || !existingDoc) {
             return res.status(404).json({ success: false, error: 'Documento no encontrado' });
         }
-        
+
         // Preparar datos de actualización
         const updateData = {
             updated_at: new Date().toISOString()
         };
-        
+
         if (titulo !== undefined) updateData.titulo = titulo;
         if (contenido !== undefined) updateData.contenido = contenido;
         if (metadata !== undefined) updateData.metadata = typeof metadata === 'string' ? metadata : JSON.stringify(metadata);
-        
+
         const { data: document, error } = await supabase
             .from('subdocumentos')
             .update(updateData)
@@ -11116,18 +11191,18 @@ app.put('/api/subdocuments/:documentId', async (req, res) => {
             .eq('user_id', userId)
             .select()
             .single();
-            
+
         if (error) {
             console.error('❌ Error al actualizar documento:', error);
             return res.status(500).json({ success: false, error: 'Error al actualizar el documento' });
         }
-        
+
         console.log(`✅ Documento ${documentId} actualizado`);
         res.json({
             success: true,
             document: document
         });
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/subdocuments PUT:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -11139,15 +11214,15 @@ app.delete('/api/subdocuments/:documentId', requireDestructive, async (req, res)
     try {
         const userId = getAuthenticatedUserId(req);
         const { documentId } = req.params;
-        
+
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         if (!documentId) {
             return res.status(400).json({ success: false, error: 'ID de documento requerido' });
         }
-        
+
         // Verificar que el documento existe y pertenece al usuario
         const { data: existingDoc, error: checkError } = await supabase
             .from('subdocumentos')
@@ -11155,29 +11230,29 @@ app.delete('/api/subdocuments/:documentId', requireDestructive, async (req, res)
             .eq('id', documentId)
             .eq('user_id', userId)
             .single();
-            
+
         if (checkError || !existingDoc) {
             return res.status(404).json({ success: false, error: 'Documento no encontrado' });
         }
-        
+
         // Eliminar el documento
         const { error } = await supabase
             .from('subdocumentos')
             .delete()
             .eq('id', documentId)
             .eq('user_id', userId);
-            
+
         if (error) {
             console.error('❌ Error al eliminar documento:', error);
             return res.status(500).json({ success: false, error: 'Error al eliminar el documento' });
         }
-        
+
         console.log(`✅ Documento ${documentId} eliminado`);
         res.json({
             success: true,
             message: 'Documento eliminado correctamente'
         });
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/subdocuments DELETE:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -11188,13 +11263,13 @@ app.delete('/api/subdocuments/:documentId', requireDestructive, async (req, res)
 app.get('/api/users/id/:userId', async (req, res) => {
     try {
         const { userId } = req.params;
-        
+
         console.log(`🔍 Buscando usuario por ID: ${userId}`);
-        
+
         if (!userId) {
             return res.status(400).json({ success: false, error: 'ID de usuario requerido' });
         }
-        
+
         // Intentar primero con la tabla users
         console.log(`🌐 Consultando tabla 'users' para ID: ${userId}`);
         const { data: user, error } = await supabase
@@ -11202,23 +11277,23 @@ app.get('/api/users/id/:userId', async (req, res) => {
             .select('id, email, full_name, nombre')
             .eq('id', userId)
             .single();
-            
+
         console.log(`📋 Resultado de consulta users:`, { user, error });
-            
+
         console.log(`📋 Resultado de consulta por ID:`, { user, error });
-            
+
         if (error) {
             console.error('❌ Error al obtener usuario:', error);
             return res.status(500).json({ success: false, error: 'Error al obtener el usuario' });
         }
-        
+
         if (!user) {
             return res.status(404).json({ success: false, error: 'Usuario no encontrado' });
         }
-        
+
         // Formatear nombre del usuario
         const userName = user.full_name || user.nombre || user.email || 'Usuario desconocido';
-        
+
         console.log(`✅ Usuario ${userId} encontrado: ${userName}`);
         res.json({
             success: true,
@@ -11228,7 +11303,7 @@ app.get('/api/users/id/:userId', async (req, res) => {
                 email: user.email
             }
         });
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/users:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -11244,27 +11319,27 @@ app.post('/api/formularios/save', async (req, res) => {
     try {
         console.log('=== INICIO POST /api/formularios/save ===');
         const userId = getAuthenticatedUserId(req);
-        const { 
-            form_id, 
-            form_title, 
-            form_data, 
-            subdocument_id, 
+        const {
+            form_id,
+            form_title,
+            form_data,
+            subdocument_id,
             metadata,
             entity_id = null,
             commitment_id = null,
             id // ID opcional para actualizar un registro existente
         } = req.body;
-        
+
         console.log('📥 Body recibido:', { form_id, form_title, subdocument_id, entity_id, commitment_id, id });
-        
+
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         if (!form_id || !form_title || !form_data) {
             return res.status(400).json({ success: false, error: 'Faltan campos requeridos: form_id, form_title, form_data' });
         }
-        
+
         // Validar que entity_id sea un UUID válido, si no, guardarlo como null
         let validEntityId = null;
         if (entity_id) {
@@ -11307,12 +11382,12 @@ app.post('/api/formularios/save', async (req, res) => {
                 .eq('id', id)
                 .select()
                 .single();
-                
+
             if (error) {
                 console.error('❌ Error actualizando formulario:', error);
                 return res.status(500).json({ success: false, error: 'Error al actualizar el formulario' });
             }
-            
+
             console.log('✅ Formulario actualizado exitosamente');
             res.json({
                 success: true,
@@ -11323,29 +11398,29 @@ app.post('/api/formularios/save', async (req, res) => {
         } else {
             // Si no hay ID, buscamos si existe un registro con el mismo contexto
             console.log('🔍 Buscando formulario existente con contexto:', { form_id, subdocument_id, validEntityId, validCommitmentId });
-            
+
             let query = supabase
                 .from('form_responses')
                 .select('id')
                 .eq('form_id', form_id)
                 .eq('created_by', userId);
-            
+
             if (subdocument_id) {
                 query = query.eq('subdocument_id', subdocument_id);
             } else {
                 query = query.is('subdocument_id', null);
             }
-            
+
             if (validEntityId) {
                 query = query.eq('entity_id', validEntityId);
             }
-            
+
             if (validCommitmentId) {
                 query = query.eq('commitment_id', validCommitmentId);
             }
-            
+
             const { data: existingForm } = await query.maybeSingle();
-            
+
             if (existingForm) {
                 // Si existe, actualizamos
                 console.log('🔄 Formulario existente encontrado, actualizando ID:', existingForm.id);
@@ -11355,12 +11430,12 @@ app.post('/api/formularios/save', async (req, res) => {
                     .eq('id', existingForm.id)
                     .select()
                     .single();
-                    
+
                 if (error) {
                     console.error('❌ Error actualizando formulario existente:', error);
                     return res.status(500).json({ success: false, error: 'Error al actualizar el formulario' });
                 }
-                
+
                 console.log('✅ Formulario actualizado exitosamente');
                 res.json({
                     success: true,
@@ -11372,18 +11447,18 @@ app.post('/api/formularios/save', async (req, res) => {
                 // Si no existe, insertamos nuevo
                 console.log('🆕 No existe formulario, creando nuevo registro');
                 payload.created_at = new Date().toISOString();
-                
+
                 const { data: formulario, error } = await supabase
                     .from('form_responses')
                     .insert([payload])
                     .select()
                     .single();
-                    
+
                 if (error) {
                     console.error('❌ Error creando nuevo formulario:', error);
                     return res.status(500).json({ success: false, error: 'Error al crear el formulario' });
                 }
-                
+
                 console.log('✅ Formulario creado exitosamente');
                 res.json({
                     success: true,
@@ -11393,7 +11468,7 @@ app.post('/api/formularios/save', async (req, res) => {
                 });
             }
         }
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/formularios/save:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -11412,15 +11487,15 @@ app.post('/api/formularios/get', async (req, res) => {
             view_all = false,
             multiple = false
         } = req.body;
-        
+
         if (!userId) {
             return res.status(401).json({ success: false, error: 'Usuario no autenticado' });
         }
-        
+
         let query = supabase
             .from('form_responses')
             .select('*');
-        
+
         if (!view_all) {
             // Comportamiento opción A:
             // - Si HAY contexto de entidad/compromiso, no filtramos por created_by
@@ -11431,11 +11506,11 @@ app.post('/api/formularios/get', async (req, res) => {
                 query = query.eq('created_by', userId);
             }
         }
-            
+
         if (form_id) {
             query = query.eq('form_id', form_id);
         }
-        
+
         if (entity_id) {
             // Validar que entity_id sea un UUID válido antes de filtrar
             const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -11445,7 +11520,7 @@ app.post('/api/formularios/get', async (req, res) => {
                 console.log('⚠️ entity_id no es un UUID válido en get formularios, omitiendo filtro:', entity_id);
             }
         }
-        
+
         if (commitment_id) {
             // Validar que commitment_id sea un UUID válido antes de filtrar
             const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -11455,11 +11530,11 @@ app.post('/api/formularios/get', async (req, res) => {
                 console.log('⚠️ commitment_id no es un UUID válido en get formularios, omitiendo filtro:', commitment_id);
             }
         }
-            
+
         if (subdocument_id) {
             query = query.eq('subdocument_id', subdocument_id);
         }
-        
+
         // Si viene form_id, regresamos solo el último (salvo multiple=true,
         // que devuelve todas las filas — útil para combinar aprobaciones de
         // varios usuarios que guardaron en registros distintos)
@@ -11480,7 +11555,7 @@ app.post('/api/formularios/get', async (req, res) => {
 
         console.log(`✅ Formularios encontrados: ${(data || []).length}`);
         return res.json({ success: true, formularios: data || [] });
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/formularios/get:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -11523,18 +11598,18 @@ app.get('/api/formularios/list', async (req, res) => {
         }
 
         const { data: formularios, error } = await query.order('created_at', { ascending: false });
-            
+
         if (error) {
             console.error('❌ Error listando formularios:', error);
             return res.status(500).json({ success: false, error: 'Error al listar los formularios' });
         }
-        
+
         console.log(`✅ ${formularios?.length || 0} formularios encontrados`);
         res.json({
             success: true,
             formularios: formularios || []
         });
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint /api/formularios/list:', error);
         res.status(500).json({ success: false, error: 'Error interno del servidor' });
@@ -11883,10 +11958,10 @@ app.post('/api/formularios/approval', async (req, res) => {
                 details: updateError.details,
                 hint: updateError.hint
             });
-            return res.status(500).json({ 
-                success: false, 
+            return res.status(500).json({
+                success: false,
                 error: 'Error al guardar la aprobación',
-                details: updateError.message 
+                details: updateError.message
             });
         }
 
@@ -11907,10 +11982,10 @@ app.post('/api/formularios/approval', async (req, res) => {
     } catch (error) {
         console.error('❌ Error en endpoint /api/formularios/approval:', error);
         console.error('❌ Stack trace:', error.stack);
-        res.status(500).json({ 
-            success: false, 
+        res.status(500).json({
+            success: false,
             error: 'Error interno del servidor',
-            details: error.message 
+            details: error.message
         });
     }
 });
@@ -12197,36 +12272,36 @@ app.get('/api/formularios/attachment', async (req, res) => {
 app.get('/api/test-entities', requireAdmin, async (req, res) => {
     try {
         console.log('🔍 Verificando tabla entities...');
-        
+
         const { data, error } = await supabase
             .from('entities')
             .select('*')
             .limit(5);
-            
+
         if (error) {
             console.error('❌ Error en tabla entities:', error);
-            return res.json({ 
-                success: false, 
+            return res.json({
+                success: false,
                 error: error.message,
                 code: error.code,
                 details: error.details
             });
         }
-        
+
         console.log('✅ Tabla entities funciona. Registros encontrados:', data?.length || 0);
-        
-        res.json({ 
-            success: true, 
+
+        res.json({
+            success: true,
             message: 'Tabla entities funciona correctamente',
             count: data?.length || 0,
             sample: data
         });
-        
+
     } catch (error) {
         console.error('❌ Error en endpoint test-entities:', error);
-        res.status(500).json({ 
-            success: false, 
-            error: error.message 
+        res.status(500).json({
+            success: false,
+            error: error.message
         });
     }
 });
@@ -12244,7 +12319,7 @@ app.post('/api/pdf-annotations', async (req, res) => {
         }
 
         const { documentId, documentPath, annotations } = req.body;
-        
+
         if (!documentId && !documentPath) {
             return res.status(400).json({ success: false, error: 'Se requiere documentId o documentPath' });
         }
@@ -12337,7 +12412,7 @@ app.get('/api/pdf-annotations', async (req, res) => {
         }
 
         const { documentId, documentPath } = req.query;
-        
+
         if (!documentId && !documentPath) {
             return res.status(400).json({ success: false, error: 'Se requiere documentId o documentPath' });
         }
@@ -12356,9 +12431,9 @@ app.get('/api/pdf-annotations', async (req, res) => {
             return res.status(500).json({ success: false, error: 'Error al obtener anotaciones' });
         }
 
-        res.json({ 
-            success: true, 
-            annotations: data?.annotations || {} 
+        res.json({
+            success: true,
+            annotations: data?.annotations || {}
         });
 
     } catch (error) {
@@ -12376,25 +12451,25 @@ app.post('/api/pdf-annotations/export', async (req, res) => {
         }
 
         const { documentId, documentPath, annotations } = req.body;
-        
+
         if (!documentId && !documentPath) {
             return res.status(400).json({ success: false, error: 'Se requiere documentId o documentPath' });
         }
 
         // Obtener el PDF original
         let pdfBuffer;
-        
+
         if (documentPath) {
             // Descargar desde Storage
             const { data, error } = await supabase.storage
                 .from(FORM_ATTACHMENTS_BUCKET)
                 .download(documentPath);
-            
+
             if (error) {
                 console.error('Error descargando PDF:', error);
                 return res.status(404).json({ success: false, error: 'No se encontró el archivo' });
             }
-            
+
             pdfBuffer = Buffer.from(await data.arrayBuffer());
         } else if (documentId) {
             // Obtener documento de subdocumentos
@@ -12403,24 +12478,24 @@ app.post('/api/pdf-annotations/export', async (req, res) => {
                 .select('metadata')
                 .eq('id', documentId)
                 .single();
-            
+
             if (error || !doc) {
                 return res.status(404).json({ success: false, error: 'Documento no encontrado' });
             }
-            
+
             const docMetadata = parseMetadata(doc.metadata);
             const storagePath = docMetadata?.storagePath;
-            
+
             if (storagePath) {
                 // Archivo en Supabase Storage
                 const { data: fileData, error: downloadError } = await supabase.storage
                     .from(FORM_ATTACHMENTS_BUCKET)
                     .download(storagePath);
-                
+
                 if (downloadError) {
                     return res.status(404).json({ success: false, error: 'No se encontró el archivo' });
                 }
-                
+
                 pdfBuffer = Buffer.from(await fileData.arrayBuffer());
             } else if (docMetadata?.fileData) {
                 // Archivo almacenado como base64 en metadata
@@ -12433,7 +12508,7 @@ app.post('/api/pdf-annotations/export', async (req, res) => {
 
         // Usar pdf-lib para agregar anotaciones
         const { PDFDocument, rgb, StandardFonts } = require('pdf-lib');
-        
+
         const pdfDoc = await PDFDocument.load(pdfBuffer);
         const pages = pdfDoc.getPages();
         const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
@@ -12443,10 +12518,10 @@ app.post('/api/pdf-annotations/export', async (req, res) => {
         for (const [pageNumStr, pageAnnotations] of Object.entries(annotations)) {
             const pageNum = parseInt(pageNumStr) - 1; // pdf-lib usa índice 0
             if (pageNum < 0 || pageNum >= pages.length) continue;
-            
+
             const page = pages[pageNum];
             const { width, height } = page.getSize();
-            
+
             // Función para convertir coordenadas normalizadas a píxeles de la página
             const toPageCoords = (normX, normY) => ({
                 x: normX * width,
@@ -12465,12 +12540,12 @@ app.post('/api/pdf-annotations/export', async (req, res) => {
                         if (ann.path && ann.path.length > 1) {
                             const opacity = ann.type === 'highlighter' ? 0.3 : 1;
                             const lineWidth = ann.type === 'highlighter' ? strokeWidth * 4 : strokeWidth;
-                            
+
                             // Dibujar el trazo como serie de líneas
                             for (let i = 1; i < ann.path.length; i++) {
                                 const from = toPageCoords(ann.path[i - 1].x, ann.path[i - 1].y);
                                 const to = toPageCoords(ann.path[i].x, ann.path[i].y);
-                                
+
                                 page.drawLine({
                                     start: from,
                                     end: to,
@@ -12500,7 +12575,7 @@ app.post('/api/pdf-annotations/export', async (req, res) => {
                         const centerY = (circleStart.y + circleEnd.y) / 2;
                         const radiusX = Math.abs(circleEnd.x - circleStart.x) / 2;
                         const radiusY = Math.abs(circleEnd.y - circleStart.y) / 2;
-                        
+
                         page.drawEllipse({
                             x: centerX,
                             y: centerY,
@@ -12518,7 +12593,7 @@ app.post('/api/pdf-annotations/export', async (req, res) => {
                         const rectY = Math.min(rectStart.y, rectEnd.y);
                         const rectWidth = Math.abs(rectEnd.x - rectStart.x);
                         const rectHeight = Math.abs(rectEnd.y - rectStart.y);
-                        
+
                         page.drawRectangle({
                             x: rectX,
                             y: rectY,
@@ -12532,7 +12607,7 @@ app.post('/api/pdf-annotations/export', async (req, res) => {
                     case 'arrow':
                         const arrowStart = toPageCoords(ann.startX, ann.startY);
                         const arrowEnd = toPageCoords(ann.endX, ann.endY);
-                        
+
                         // Línea principal
                         page.drawLine({
                             start: arrowStart,
@@ -12540,16 +12615,16 @@ app.post('/api/pdf-annotations/export', async (req, res) => {
                             thickness: strokeWidth,
                             color: rgbColor
                         });
-                        
+
                         // Punta de flecha (calcular en coordenadas de página)
                         const angle = Math.atan2(arrowStart.y - arrowEnd.y, arrowEnd.x - arrowStart.x);
                         const headLength = 15;
-                        
+
                         const arrowX1 = arrowEnd.x - headLength * Math.cos(angle - Math.PI / 6);
                         const arrowY1 = arrowEnd.y + headLength * Math.sin(angle - Math.PI / 6);
                         const arrowX2 = arrowEnd.x - headLength * Math.cos(angle + Math.PI / 6);
                         const arrowY2 = arrowEnd.y + headLength * Math.sin(angle + Math.PI / 6);
-                        
+
                         page.drawLine({
                             start: arrowEnd,
                             end: { x: arrowX1, y: arrowY1 },
@@ -12581,7 +12656,7 @@ app.post('/api/pdf-annotations/export', async (req, res) => {
 
         // Generar PDF modificado
         const modifiedPdfBytes = await pdfDoc.save();
-        
+
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', 'attachment; filename="documento_anotado.pdf"');
         res.send(Buffer.from(modifiedPdfBytes));
