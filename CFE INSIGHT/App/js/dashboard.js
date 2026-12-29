@@ -2418,6 +2418,29 @@ function setupCalendarEventForm() {
     updateVisibility();
 }
 
+// Rol cliente: solo puede ver/crear eventos en los equipos a los que está asignado
+function isClienteRole() {
+    return String(window.currentUser?.role || '').trim().toLowerCase() === 'cliente';
+}
+
+// IDs de equipos a los que pertenece el usuario actual (tabla team_members)
+async function getAssignedTeamIds() {
+    const userId = getCurrentUserId();
+    const membersResponse = API?.TeamMembers?.getAll
+        ? await API.TeamMembers.getAll()
+        : { success: false, data: [] };
+    const members = membersResponse && membersResponse.success && Array.isArray(membersResponse.data)
+        ? membersResponse.data
+        : [];
+
+    return new Set(
+        members
+            .filter(tm => userId && String(tm.user_id) === String(userId))
+            .map(tm => String(tm.team_id))
+            .filter(Boolean)
+    );
+}
+
 async function loadCalendarTeams(selectElement) {
     if (!selectElement) return;
 
@@ -2432,10 +2455,15 @@ async function loadCalendarTeams(selectElement) {
             console.warn('⚠️ API.Teams no disponible en loadCalendarTeams, usando lista vacía');
         }
 
-        const teams = response.success && Array.isArray(response.data) ? response.data : [];
+        let teams = response.success && Array.isArray(response.data) ? response.data : [];
+
+        if (isClienteRole()) {
+            const assignedTeamIds = await getAssignedTeamIds();
+            teams = teams.filter(team => assignedTeamIds.has(String(team.id)));
+        }
 
         if (!teams.length) {
-            selectElement.innerHTML = '<option value="">No hay equipos disponibles</option>';
+            selectElement.innerHTML = `<option value="">${isClienteRole() ? 'No tienes equipos asignados' : 'No hay equipos disponibles'}</option>`;
             selectElement.dataset.loaded = 'true';
             return;
         }
@@ -2495,6 +2523,15 @@ async function saveNewEvent(e) {
     if (scope === 'team' && !teamId) {
         showError('Selecciona un equipo para el evento');
         return;
+    }
+
+    // Validación adicional: el cliente solo puede crear eventos en sus equipos asignados
+    if (scope === 'team' && isClienteRole()) {
+        const assignedTeamIds = await getAssignedTeamIds();
+        if (!assignedTeamIds.has(String(teamId))) {
+            showError('No tienes permiso para crear eventos en este equipo');
+            return;
+        }
     }
 
     console.log('📅 selectedDate al guardar:', selectedDate);
